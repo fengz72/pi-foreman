@@ -1,0 +1,96 @@
+/**
+ * Harness 装配 + SQLite 会话元数据索引 + 协作扩展注册。
+ */
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createRegistry, Harness } from "@earendil-works/pi-durable";
+import { CodingTools } from "@earendil-works/pi-durable/tools";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { paths } from "./config.mjs";
+import { DurableConvIndex } from "./docs.mjs";
+import { PeerExtension } from "./tasks/ask-peer.mjs";
+import { createPeerToolsExtension } from "./tasks/peer-tools.mjs";
+import { createWorkspaceExtension } from "./tasks/workspace-extension.mjs";
+
+export const CONTEXT = BACKGROUND_CONTEXT;
+
+export function createFleetRegistry({ cfg, getHarness, getIndex, getModels } = {}) {
+  const registry = createRegistry();
+  registry.install(CodingTools);
+  registry.install(PeerExtension);
+  if (cfg && getIndex) {
+    registry.install(createWorkspaceExtension({ cfg, getIndex }));
+  }
+  if (cfg && getHarness && getIndex) {
+    registry.install(createPeerToolsExtension({ cfg, getHarness, getIndex, getModels }));
+  }
+  return registry;
+}
+
+/**
+ * 打开 Fleet：一个 Harness 承载所有环境的所有会话。
+ * models 参数支持传函数 `() => models`，方便 `/reload` 热替换。
+ */
+export async function openFleet({ cfg, dir, envs, models, registry, onWake, settings }) {
+  const p = paths(dir);
+  const storage = await openNodeSqliteStorage(p.sessionDb);
+
+  let harnessRef = null;
+  let indexRef = null;
+  const modelsGetter = typeof models === "function" ? models : () => models;
+
+  const reg = registry ?? createFleetRegistry({
+    cfg,
+    getHarness: () => harnessRef,
+    getIndex: () => indexRef,
+    getModels: modelsGetter,
+  });
+
+  const harness = await Harness.open(storage, {
+    models,
+    registry: reg,
+    env: async (target) => {
+      const rec = indexRef?.get(target.conversationId);
+      if (!rec) return undefined;
+      const fallbackCwd = cfg.environments?.[rec.env]?.cwd ?? ".";
+      // target.cwd 来自 pi.agent.cwd（/cd 修改后即时生效）
+      return envs.envAsync(rec.env, target.cwd ?? rec.cwd ?? fallbackCwd);
+    },
+    onWake: onWake ?? (() => {}),
+    ...(mergedSettings(cfg, settings) ? { settings: mergedSettings(cfg, settings) } : {}),
+  }, CONTEXT);
+
+  harnessRef = harness;
+  indexRef = new DurableConvIndex(harness, dir, CONTEXT);
+  await indexRef.load();
+
+  return { harness, index: indexRef, storage, registry: reg };
+}
+
+function mergedSettings(cfg, override) {
+  const fromCfg = cfg?.harness?.settings;
+  const merged = { ...(fromCfg ?? {}), ...(override ?? {}) };
+  return Object.keys(merged).length ? merged : undefined;
+}
+
+/** 建一个绑定到指定环境的会话（创建会话与元数据落盘尽可能同步） */
+export async function createEnvConversation(harness, index, { env, cwd, model, thinkingLevel, title }) {
+  const { configure } = await import("@earendil-works/pi-durable");
+  const createdAt = Date.now();
+  const meta = { env, cwd, title: title ?? `${env}${cwd ? `:${cwd}` : ""}`, createdAt };
+  const id = await harness.commit(async (tx) => {
+    const created = await tx.createConversation({ ownership: { kind: "ownerless" } });
+    const change = {
+      ...(model?.provider && model?.modelId ? { model } : {}),
+      ...(cwd ? { cwd } : {}),
+      ...(thinkingLevel ? { thinkingLevel } : {}),
+    };
+    if (Object.keys(change).length > 0) {
+      await configure(tx, created.id, change);
+    }
+    await index.setInTx(tx, created.id, meta);
+    return created.id;
+  }, CONTEXT);
+  return harness.conversation(id, CONTEXT);
+}
+
+export { createRegistry };

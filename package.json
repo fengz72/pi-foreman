@@ -1,0 +1,32 @@
+{
+  "name": "pi-gangway",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Local controller for pi-durable agents working across remote SSH environments",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "bin": {
+    "gangway": "./src/cli.mjs",
+    "pi-gangway": "./src/cli.mjs"
+  },
+  "scripts": {
+    "doctor": "node --disable-warning=ExperimentalWarning src/cli.mjs doctor",
+    "envs": "node --disable-warning=ExperimentalWarning src/cli.mjs envs",
+    "login": "node --disable-warning=ExperimentalWarning src/cli.mjs login",
+    "start": "node --disable-warning=ExperimentalWarning src/cli.mjs serve",
+    "test": "node --disable-warning=ExperimentalWarning test/env-config.mjs && node --disable-warning=ExperimentalWarning test/v2-e2e.mjs"
+  },
+  "dependencies": {
+    "@earendil-works/chord": "^1.6.1",
+    "@earendil-works/pi-ai": "^1.6.1",
+    "@earendil-works/pi-durable": "^1.6.1",
+    "@earendil-works/pi-env": "^1.6.1",
+    "@earendil-works/pi-schema": "^1.6.1",
+    "jiti": "^2.7.0",
+    "undici": "^8.13.1",
+    "ws": "^8.23.0"
+  }
+}

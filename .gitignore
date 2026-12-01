@@ -1,0 +1,46 @@
+# ── 依赖 ─────────────────────────────────────────────
+node_modules/
+web/node_modules/
+
+# ── 构建产物 ─────────────────────────────────────────
+web/dist/
+dist/
+*.tsbuildinfo
+
+# ── 运行时数据 ───────────────────────────────────────
+# 正常位置是 ~/.pi/pi-gangway/（仓库外），这里只是双保险，
+# 防止有人把 dataDir 指进仓库后误提交会话/凭据/信任锚。
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+feed.jsonl
+known_hosts
+conversations.json
+
+# ── 凭据（双保险）───────────────────────────────────
+.env
+.env.*
+!.env.example
+auth.json
+models-store.json
+
+# ── 日志 ────────────────────────────────────────────
+*.log
+logs/
+
+# ── 测试 / 覆盖率 ───────────────────────────────────
+coverage/
+.nyc_output/
+
+# ── 编辑器与系统 ────────────────────────────────────
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# ── 本地临时物 ──────────────────────────────────────
+/tmp/
+*.local.md
+NOTES.private.md

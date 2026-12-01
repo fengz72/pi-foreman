@@ -1,0 +1,504 @@
+#!/usr/bin/env node
+/**
+ * gangway CLI（v2）
+ *
+ *   gangway doctor                 全链路体检（Node/CA/版本锁步/已发现扩展/代理/各环境）
+ *   gangway init                   生成 v2 起始配置（含 local + 示例 host/container）
+ *   gangway login [provider]       交互式登录任意 Pi / 内置 Provider（凭据共享 ~/.pi/agent/auth.json）
+ *   gangway logout [provider]      登出指定 Provider
+ *   gangway models                 列出全部已登录 Provider 的可用模型
+ *   gangway envs                   列出并探测所有环境（支持 4 种环境）
+ *   gangway trust <name> [--yes] [--reset]   扫描/接受/重置 host key
+ *   gangway deploy <name>          部署 daemon 到环境（支持 local-docker / ssh-host / ssh-docker）
+ *   gangway ask <from> <to> "<问题>" [--timeout 秒] [--new]
+ *   gangway serve [--port 8788] [--host 127.0.0.1]
+ *   gangway conversations          列出已登记会话
+ */
+import { createInterface } from "node:readline/promises";
+import { bootstrap, installedPiVersion } from "./bootstrap.mjs";
+import { BACKGROUND_CONTEXT as CONTEXT } from "@earendil-works/chord/context";
+import { projectEnvStatus, projectExec, projectModel } from "./projection.mjs";
+
+const argv = process.argv.slice(2);
+const command = argv[0] ?? "doctor";
+const rest = argv.slice(1);
+const flag = (name) => rest.includes(`--${name}`);
+
+const ok = (m) => console.log(`  \x1b[32m✅\x1b[0m ${m}`);
+const bad = (m) => console.log(`  \x1b[31m❌\x1b[0m ${m}`);
+const warn = (m) => console.log(`  \x1b[33m⚠️ \x1b[0m ${m}`);
+const info = (m) => console.log(`  ·  ${m}`);
+const head = (m) => console.log(`\n\x1b[1m${m}\x1b[0m`);
+
+let failures = 0;
+const check = (pass, okMsg, failMsg) => { pass ? ok(okMsg) : (bad(failMsg), failures++); };
+
+const { dataDir, loadConfig, paths: dataPaths, saveConfig, sshTargetFor } = await import("./config.mjs");
+
+let dir, cfg;
+try {
+  dir = dataDir();
+  cfg = loadConfig(dir);
+} catch (e) {
+  console.error(`\x1b[31m配置错误\x1b[0m: ${e.message}`);
+  process.exit(2);
+}
+
+const boot = await bootstrap(cfg.proxy);
+
+if (command === "init") { await cmdInit(); process.exit(0); }
+
+const { EnvManager, describeError } = await import("./envs.mjs");
+const envs = new EnvManager(cfg, dir, { onLog: (n, t) => process.env.PI_GANGWAY_DEBUG && console.error(`[${n}] ${t}`) });
+
+try {
+  switch (command) {
+    case "doctor":        await cmdDoctor(); break;
+    case "login":         await cmdLogin(rest[0]); break;
+    case "logout":        await cmdLogout(rest[0]); break;
+    case "models":        await cmdModels(); break;
+    case "envs":          await cmdEnvs(); break;
+    case "trust":         await cmdTrust(rest[0]); break;
+    case "deploy":        await cmdDeploy(rest[0]); break;
+    case "ask":           await cmdAsk(rest); break;
+    case "serve":         await cmdServe(rest); break;
+    case "conversations": await cmdConversations(); break;
+    default:
+      console.log(`未知命令: ${command}\n可用: doctor | init | login | logout | models | envs | trust <name> | deploy <name> | ask | serve | conversations`);
+      process.exit(2);
+  }
+} finally {
+  if (command !== "serve") await envs.closeAll();
+}
+if (command !== "serve") process.exit(failures > 0 ? 1 : 0);
+
+// ── 命令实现 ────────────────────────────────────────────────────────────────
+
+async function cmdInit() {
+  const file = dataPaths(dir).config;
+  const template = {
+    version: 2,
+    ssh: { program: null, configFile: null },
+    proxy: { http: null, https: null, noProxy: "localhost,127.0.0.1,::1" },
+    defaultModel: { provider: null, modelId: null },
+    providerExtensions: [],
+    peer: { allowAgentTool: true, maxDepth: 2 },
+    hosts: {
+      local: { type: "local" },
+    },
+    environments: {
+      local: { host: "local", runtime: "host", cwd: process.cwd(), description: "本机宿主机" },
+    },
+  };
+  saveConfig(template, dir);
+  console.log(`已写入 v2 配置: ${file}`);
+  console.log(`\n下一步:`);
+  console.log(`  1. gangway login                  # 登录一个模型 Provider（自动识别已安装的第三方 provider 扩展）`);
+  console.log(`  2. gangway serve                  # 启动控制台，在页面左侧添加主机 / 发现容器`);
+  console.log(`  3. gangway doctor                 # 全链路体检`);
+}
+
+async function cmdDoctor() {
+  const piVer = installedPiVersion();
+  console.log(`\x1b[1mgangway doctor\x1b[0m  (pi ${piVer}, Node ${process.versions.node}, ${process.platform}/${process.arch})`);
+  console.log(`数据目录: ${dir}`);
+
+  head("1. 运行时");
+  check(boot.node.ok, `Node ${boot.node.current} 满足 ${boot.node.required}`, `Node ${boot.node.current} 不满足 ${boot.node.required}`);
+  if (Number(process.versions.node.split(".")[0]) < 24) warn("node:sqlite 在 Node 24.15 前仍是 experimental（会有警告，功能正常）");
+
+  head("2. TLS / CA bundle");
+  if (boot.ca.applied) warn(`已启用 CA 兜底: SSL_CERT_FILE=${boot.ca.bundle}`);
+  else if (boot.ca.reason === "already-set") info(`使用外部设置: SSL_CERT_FILE=${process.env.SSL_CERT_FILE ?? ""} NODE_EXTRA_CA_CERTS=${process.env.NODE_EXTRA_CA_CERTS ?? ""}`);
+  else ok("CA bundle 正常，无需兜底");
+
+  head("3. 版本锁步（无硬编码版本限制）");
+  if (boot.versions.ok) ok(`全部 @earendil-works/* 锁步一致 = ${boot.versions.version}`);
+  else { bad(`版本不一致: ${boot.versions.found.map((f) => `${f.pkg}@${f.version}`).join(", ")}`); failures++; }
+  const nested = await countNestedCopies();
+  check(nested === 0, "无嵌套的 chord/pi-durable 副本", `发现 ${nested} 个嵌套副本 → instanceof 会静默失效`);
+
+  head("4. Provider 与模型（自动发现 Pi 扩展）");
+  const { buildModels, listProvidersWithAuth, refreshAllModels } = await import("./providers.mjs");
+  const { models, discoveredExtensions, extensionProviders, errors } = await buildModels(cfg);
+  for (const ext of discoveredExtensions) ok(`发现扩展 ${ext.label}（注册 ${ext.registeredProviders} 个 provider）`);
+  for (const e of errors) warn(`扩展加载警告: ${e}`);
+  await refreshAllModels(models, { allowNetwork: true });
+  const providers = await listProvidersWithAuth(models, extensionProviders);
+  const loggedIn = providers.filter((p) => p.loggedIn);
+  if (loggedIn.length === 0) {
+    warn("还没有已登录的 Provider → 运行: gangway login");
+  } else {
+    for (const p of loggedIn) {
+      ok(`${p.name} (${p.id}) · 已登录 (${p.authSource ?? p.authType}) · ${p.modelCount} 个模型${p.baseUrl ? ` · ${p.baseUrl}` : ""}`);
+    }
+  }
+
+  head("5. 环境连通性");
+  const names = envs.names();
+  if (names.length === 0) warn("没有配置环境");
+  for (const name of names) {
+    const envCfg = cfg.environments[name];
+    const hostCfg = cfg.hosts[envCfg.host];
+    const label = envCfg.container ? `${hostCfg?.host ?? envCfg.host} ▸ ${envCfg.container}` : (hostCfg?.host ?? name);
+    console.log(`\n  \x1b[1m${name}\x1b[0m  (${label})`);
+    try {
+      if (hostCfg?.type === "ssh") {
+        const { target } = sshTargetFor(envCfg.host, cfg, dir);
+        const trusted = await isTrusted(target);
+        if (!trusted) { warn(`host key 未信任 → 运行: gangway trust ${envCfg.host}`); continue; }
+        ok("host key 已信任");
+      }
+      const cwd = envCfg.cwd ?? (hostCfg?.type === "local" ? process.cwd() : "/tmp");
+      const st = projectEnvStatus(name, await envs.probe(name, { timeoutMs: 20000, cwd }));
+      if (!st.ok) { bad(`连接失败: ${st.error}`); failures++; continue; }
+      ok(`已连通 (${st.mode}, 建连 ${st.connectMs}ms${st.opMs !== undefined ? `, 文件 RTT ${st.opMs}ms · ${st.latencyGrade}` : ""})`);
+    } catch (e) {
+      bad(describeError(e));
+      failures++;
+    }
+  }
+
+  head("结果");
+  if (failures === 0) console.log(`  \x1b[32m全部通过\x1b[0m`);
+  else console.log(`  \x1b[31m${failures} 项失败\x1b[0m`);
+}
+
+async function cmdLogin(targetProvider) {
+  const { buildModels, listProvidersWithAuth, refreshAllModels } = await import("./providers.mjs");
+  const { models, extensionProviders, discoveredExtensions } = await buildModels(cfg);
+  if (discoveredExtensions.length) {
+    info(`已自动加载扩展: ${discoveredExtensions.map((d) => d.label).join(", ")}`);
+  }
+  const all = (await listProvidersWithAuth(models, extensionProviders)).filter((p) => p.canLogin);
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+
+  try {
+    let chosenId = targetProvider;
+    if (!chosenId) {
+      console.log(`\n\x1b[1m可登录的 Provider：\x1b[0m`);
+      all.forEach((p, idx) => {
+        const mark = p.loggedIn ? "\x1b[32m(已登录)\x1b[0m" : "";
+        const ext = p.extension ? ` \x1b[36m[${p.extension}]\x1b[0m` : "";
+        console.log(`  ${String(idx + 1).padStart(2)}. ${p.id.padEnd(20)} ${p.name}${ext} ${mark}`);
+      });
+      const ans = (await rl.question("\n输入序号或 provider id: ")).trim();
+      const num = Number(ans);
+      chosenId = Number.isInteger(num) && num >= 1 && num <= all.length ? all[num - 1].id : ans;
+    }
+
+    const provider = models.getProvider(chosenId);
+    if (!provider) {
+      bad(`未知 provider: ${chosenId}`);
+      failures++;
+      return;
+    }
+    const authType = provider.auth?.oauth ? "oauth" : provider.auth?.apiKey?.login ? "api_key" : null;
+    if (!authType) {
+      bad(`${chosenId} 不支持交互式登录`);
+      failures++;
+      return;
+    }
+
+    const ac = new AbortController();
+    await models.login(chosenId, authType, {
+      signal: ac.signal,
+      prompt: async (p) => {
+        if (p.type === "select" && Array.isArray(p.options)) {
+          console.log(`\n${p.message}`);
+          p.options.forEach((o, i) => console.log(`  ${i + 1}. ${o.label}${o.description ? ` - ${o.description}` : ""}`));
+          const raw = (await rl.question("选择序号: ")).trim();
+          const idx = Number(raw) - 1;
+          return p.options[idx]?.id ?? raw;
+        }
+        const hint = p.placeholder ? ` (${p.placeholder})` : "";
+        return (await rl.question(`${p.message}${hint}: `)).trim();
+      },
+      notify: (ev) => {
+        if (ev.type === "auth_url") console.log(`\n请打开链接完成授权:\n  ${ev.url}\n${ev.instructions ?? ""}`);
+        else if (ev.type === "device_code") console.log(`\n打开 ${ev.verificationUri} 并输入验证码: \x1b[1m${ev.userCode}\x1b[0m`);
+        else if (ev.type === "info" || ev.type === "progress") info(ev.message);
+      },
+    }, { agentName: "pi-gangway" });
+
+    await refreshAllModels(models, { allowNetwork: true, providers: [chosenId] });
+    const count = models.getModels(chosenId).length;
+    ok(`登录成功！凭据已写入 ~/.pi/agent/auth.json（${chosenId} 当前 ${count} 个模型可用）`);
+  } finally {
+    rl.close();
+  }
+}
+
+async function cmdLogout(targetProvider) {
+  const { buildModels, listProvidersWithAuth } = await import("./providers.mjs");
+  const { models, extensionProviders } = await buildModels(cfg);
+  const logged = (await listProvidersWithAuth(models, extensionProviders)).filter((p) => p.loggedIn);
+  let id = targetProvider;
+  if (!id) {
+    if (logged.length === 0) { info("当前没有任何已登录的 Provider"); return; }
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    try {
+      logged.forEach((p, i) => console.log(`  ${i + 1}. ${p.id} (${p.name})`));
+      const ans = (await rl.question("选择要登出的序号或 id: ")).trim();
+      const idx = Number(ans) - 1;
+      id = logged[idx]?.id ?? ans;
+    } finally { rl.close(); }
+  }
+  await models.logout(id);
+  ok(`已登出 ${id}`);
+}
+
+async function cmdModels() {
+  const { buildModels, listAvailableModels, listProvidersWithAuth, refreshAllModels } = await import("./providers.mjs");
+  const { models, extensionProviders } = await buildModels(cfg);
+  const r = await refreshAllModels(models, { allowNetwork: !flag("offline") });
+  if (r.errors.length) warn(`刷新有错误: ${r.errors.join("; ")}`);
+
+  const providers = await listProvidersWithAuth(models, extensionProviders);
+  const avail = await listAvailableModels(models);
+  if (!avail.length) {
+    console.log("  (当前没有可用模型 —— 运行 `gangway login` 登录一个 Provider)");
+    return;
+  }
+
+  console.log(`\n\x1b[1m可用模型\x1b[0m  共 ${avail.length} 个（默认: ${cfg.defaultModel?.provider ?? "-"}/${cfg.defaultModel?.modelId ?? "-"}）\n`);
+  const byProvider = new Map();
+  for (const { model, supportedThinkingLevels } of avail) {
+    const view = projectModel(model, supportedThinkingLevels);
+    const list = byProvider.get(view.provider) ?? [];
+    list.push(view);
+    byProvider.set(view.provider, list);
+  }
+  for (const [pid, list] of byProvider) {
+    const pMeta = providers.find((x) => x.id === pid);
+    console.log(`  \x1b[1m${pid}\x1b[0m (${pMeta?.name ?? pid}${pMeta?.extension ? ` · 扩展: ${pMeta.extension}` : ""})`);
+    for (const m of list) {
+      const cur = m.provider === cfg.defaultModel?.provider && m.id === cfg.defaultModel?.modelId ? " \x1b[32m← 默认\x1b[0m" : "";
+      const flags = [m.vision ? "vision" : null, m.reasoning ? "reasoning" : null].filter(Boolean).join("+");
+      console.log(`    ${m.id.padEnd(26)} ${(m.name ?? "").padEnd(22)} ctx=${String(m.contextWindow).padEnd(8)} ${flags}${cur}`);
+    }
+    console.log("");
+  }
+}
+
+async function cmdEnvs() {
+  const names = envs.names();
+  if (names.length === 0) { console.log("没有配置环境。运行 gangway init"); return; }
+  console.log(`\x1b[1m环境列表\x1b[0m\n`);
+  for (const name of names) {
+    const envCfg = cfg.environments[name];
+    const hostCfg = cfg.hosts[envCfg.host];
+    const st = projectEnvStatus(name, await envs.probe(name, { timeoutMs: 20000, cwd: envCfg.cwd }));
+    const mark = st.ok ? "\x1b[32m●\x1b[0m" : "\x1b[31m○\x1b[0m";
+    const target = envCfg.container ? `${hostCfg?.host ?? envCfg.host} ▸ ${envCfg.container}` : (hostCfg?.host ?? envCfg.host);
+    const detail = st.ok
+      ? `${st.mode}  ${st.os}/${st.arch}  连接 ${st.connectMs}ms${st.opMs !== undefined ? `  文件 ${st.opMs}ms (${st.latencyGrade})` : ""}`
+      : st.error;
+    console.log(`  ${mark} \x1b[1m${name.padEnd(20)}\x1b[0m ${target.padEnd(34)} ${detail}`);
+  }
+}
+
+async function cmdTrust(name) {
+  if (!name) { console.error("用法: gangway trust <host|env> [--yes] [--reset]"); process.exit(2); }
+  const { target } = sshTargetFor(name, cfg, dir);
+  if (flag("reset")) {
+    await envs.forgetTrust(name);
+    info(`已移除 ${target.hostKeyAlias} 的旧 host key`);
+  }
+  console.log(`扫描 ${target.host} 的 host key ...\n`);
+  let scanned;
+  try {
+    scanned = await envs.scanTrust(name);
+  } catch (e) {
+    if (e?.constructor?.name === "HostKeyChangedError") {
+      console.error(`\x1b[31m⚠️  HOST KEY 已变更\x1b[0m —— 请确认后运行: gangway trust ${name} --reset --yes`);
+      process.exit(1);
+    }
+    throw e;
+  }
+  console.log(`指纹:`);
+  for (const f of scanned.fingerprints) console.log(`  ${f}`);
+  console.log(`\n原始行:\n${scanned.lines.map((l) => `  ${l}`).join("\n")}`);
+
+  if (!flag("yes")) {
+    console.log(`\n核对无误后运行: gangway trust ${name} --yes`);
+    return;
+  }
+  await envs.acceptTrust(name, scanned.lines);
+  ok(`已写入 ${dataPaths(dir).knownHosts}`);
+}
+
+async function cmdDeploy(name) {
+  if (!name) { console.error("用法: gangway deploy <name>"); process.exit(2); }
+  const t0 = Date.now();
+  const r = await envs.deploy(name);
+  ok(`${r.mode} 部署完成 (${Date.now() - t0}ms)`);
+  info(`路径:   ${r.path}`);
+  info(`平台:   ${r.platform.platform}/${r.platform.arch}`);
+  info(`SHA256: ${r.sha256}`);
+}
+
+async function cmdAsk(args) {
+  const positional = [];
+  let timeoutSec = 600;
+  let forceNew = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--timeout") { timeoutSec = Number(args[++i]); continue; }
+    if (a.startsWith("--timeout=")) { timeoutSec = Number(a.slice("--timeout=".length)); continue; }
+    if (a === "--new") { forceNew = true; continue; }
+    positional.push(a);
+  }
+  const [fromEnv, toEnv, question] = positional;
+  if (!fromEnv || !toEnv || !question) {
+    console.error('用法: gangway ask <fromEnv> <toEnv> "<问题>" [--timeout <秒>] [--new]');
+    process.exit(2);
+  }
+
+  const { openFleet, createEnvConversation } = await import("./harness.mjs");
+  const { buildModels, refreshAllModels, resolveDefaultModel } = await import("./providers.mjs");
+  const { askPeer } = await import("./tasks/ask-peer.mjs");
+
+  const { models } = await buildModels(cfg);
+  await refreshAllModels(models, { allowNetwork: true });
+  const { harness, index } = await openFleet({ cfg, dir, envs, models });
+
+  try {
+    const model = await resolveDefaultModel(models, cfg);
+    const convOf = async (name) => {
+      if (!forceNew) {
+        const existing = index.forEnv(name);
+        if (existing.length) {
+          const newest = existing.reduce((a, b) => ((b.createdAt ?? 0) > (a.createdAt ?? 0) ? b : a));
+          const c = await harness.conversation(newest.conversationId, CONTEXT);
+          if (c) return c;
+        }
+      }
+      return createEnvConversation(harness, index, { env: name, cwd: cfg.environments[name].cwd, model, title: `ask-${name}` });
+    };
+    const convFrom = await convOf(fromEnv);
+    const convTo = await convOf(toEnv);
+    console.log(`\x1b[1m${fromEnv}\x1b[0m(#${convFrom.id}) ──问──> \x1b[1m${toEnv}\x1b[0m(#${convTo.id})`);
+
+    const res = await askPeer({ harness, index, cfg, models, ctx: CONTEXT }, {
+      fromEnv, toEnv, fromConversationId: Number(convFrom.id), toConversationId: Number(convTo.id),
+      question, timeoutMs: timeoutSec * 1000,
+    });
+
+    if (!res.ok) { console.error(`\n\x1b[31m❌ ${res.error}\x1b[0m`); failures++; return; }
+    console.log(`\n\x1b[32m✅ ${toEnv} 的回答\x1b[0m (${res.elapsedMs}ms)`);
+    console.log(res.answer);
+  } finally {
+    await harness.close(CONTEXT);
+  }
+}
+
+async function cmdServe(args) {
+  let port = 8788;
+  let host = "127.0.0.1";
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--port") port = Number(args[++i]);
+    else if (args[i] === "--host") host = args[++i];
+    else if (args[i].startsWith("--port=")) port = Number(args[i].slice(7));
+    else if (args[i].startsWith("--host=")) host = args[i].slice(7);
+  }
+
+  const { openFleet, createEnvConversation } = await import("./harness.mjs");
+  const { buildModels, refreshAllModels } = await import("./providers.mjs");
+  const { startServer } = await import("./server.mjs");
+  const { fileURLToPath } = await import("node:url");
+  const { existsSync } = await import("node:fs");
+  const { join, dirname } = await import("node:path");
+
+  const { models, discoveredExtensions, extensionProviders, errors } = await buildModels(cfg);
+  for (const e of errors) warn(e);
+  const refreshed = await refreshAllModels(models, { allowNetwork: true });
+  if (refreshed.errors.length) warn(`模型目录刷新有错误: ${refreshed.errors.join("; ")}`);
+
+  let svcRef = null;
+  const { harness, index } = await openFleet({
+    cfg, dir, envs, models,
+  });
+  const webRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "web", "dist");
+
+  const svc = await startServer({
+    cfg, dir, envs, harness, index, models, extensionProviders,
+    createConversationFn: (_deps, opts) => createEnvConversation(harness, index, opts),
+    webRoot: existsSync(webRoot) ? webRoot : undefined,
+    host, port,
+  });
+  svcRef = svc;
+
+  console.log(`\n\x1b[1mpi-gangway v2 服务已启动\x1b[0m`);
+  console.log(`  ${svc.origin}`);
+  console.log(`  数据目录: ${dir}`);
+  console.log(`  发现扩展: ${discoveredExtensions.length ? discoveredExtensions.map((d) => d.label).join(", ") : "(无)"}`);
+  console.log(`  环境:     ${Object.keys(cfg.environments ?? {}).join(", ") || "(无)"}`);
+  if (!svc.origin.startsWith("http://127.0.0.1") && !svc.origin.startsWith("http://localhost")) {
+    console.log(`  \x1b[33m⚠️  绑定在 ${host}，请确认这是可信网络。\x1b[0m`);
+  }
+  console.log(`  Ctrl-C 退出\n`);
+
+  let closing = false;
+  const shutdown = async (signal) => {
+    if (closing) return;
+    closing = true;
+    console.log(`\n收到 ${signal}，正在关闭 …`);
+    try { await svc.close(); } catch (e) { console.error(`  关闭服务失败: ${e.message}`); }
+    try { await harness.close(CONTEXT); } catch (e) { console.error(`  关闭 Harness 失败: ${e.message}`); }
+    try { await envs.closeAll(); } catch (e) { console.error(`  关闭连接失败: ${e.message}`); }
+    console.log("  ✅ 已关闭");
+    process.exit(0);
+  };
+  process.on("SIGINT", () => shutdown("SIGINT"));
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+}
+
+async function cmdConversations() {
+  const { openFleet } = await import("./harness.mjs");
+  const { buildModels } = await import("./providers.mjs");
+  const { models } = await buildModels(cfg, { fauxOnly: true });
+  const { harness, index } = await openFleet({ cfg, dir, envs, models });
+  try {
+    const all = index.all().sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+    if (!all.length) { console.log("  (还没有会话)"); return; }
+    console.log(`\n\x1b[1m会话\x1b[0m  共 ${all.length} 个\n`);
+    for (const c of all.slice(0, Number(process.env.GANGWAY_LIST_LIMIT ?? 30))) {
+      const when = c.createdAt ? new Date(c.createdAt).toISOString().slice(0, 16).replace("T", " ") : "-";
+      console.log(`  #${String(c.conversationId).padEnd(5)} ${String(c.env).padEnd(12)} ${when}  ${c.title ?? ""}`);
+    }
+    console.log("");
+  } finally {
+    await harness.close(CONTEXT);
+  }
+}
+
+async function isTrusted(target) {
+  const { existsSync, readFileSync } = await import("node:fs");
+  if (!existsSync(target.knownHostsFile)) return false;
+  const content = readFileSync(target.knownHostsFile, "utf8");
+  return content.split("\n").some((l) => l.startsWith(`${target.hostKeyAlias} `) || l.startsWith(`${target.hostKeyAlias},`));
+}
+
+async function countNestedCopies() {
+  const { readdirSync, existsSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  let count = 0;
+  const walk = (base, depth) => {
+    if (depth > 4 || !existsSync(base)) return;
+    let entries;
+    try { entries = readdirSync(base, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (!e.isDirectory()) continue;
+      const p = join(base, e.name);
+      if (e.name === "node_modules" && base !== join(process.cwd(), "node_modules")) {
+        for (const dup of ["chord", "pi-durable"]) {
+          if (existsSync(join(p, "@earendil-works", dup))) count++;
+        }
+      }
+      if (e.name === "node_modules" || base.endsWith("node_modules")) walk(p, depth + 1);
+    }
+  };
+  walk(join(process.cwd(), "node_modules"), 0);
+  return count;
+}

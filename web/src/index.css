@@ -1,0 +1,384 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/geist";
+@import "tw-shimmer";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+    --font-heading: var(--font-sans);
+    --font-sans: 'Geist Variable', sans-serif;
+    --color-sidebar-ring: var(--sidebar-ring);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar: var(--sidebar);
+    --color-chart-5: var(--chart-5);
+    --color-chart-4: var(--chart-4);
+    --color-chart-3: var(--chart-3);
+    --color-chart-2: var(--chart-2);
+    --color-chart-1: var(--chart-1);
+    --color-ring: var(--ring);
+    --color-input: var(--input);
+    --color-border: var(--border);
+    --color-destructive: var(--destructive);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-accent: var(--accent);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-muted: var(--muted);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-secondary: var(--secondary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-primary: var(--primary);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-popover: var(--popover);
+    --color-card-foreground: var(--card-foreground);
+    --color-card: var(--card);
+    --color-foreground: var(--foreground);
+    --color-background: var(--background);
+    --radius-sm: calc(var(--radius) * 0.6);
+    --radius-md: calc(var(--radius) * 0.8);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+    --radius-2xl: calc(var(--radius) * 1.8);
+    --radius-3xl: calc(var(--radius) * 2.2);
+    --radius-4xl: calc(var(--radius) * 2.6);
+  @keyframes collapsible-down {
+  from {
+    height: 0;
+        }
+  to {
+    height: var(--radix-collapsible-content-height, var(--collapsible-panel-height, auto));
+        }
+    }
+  @keyframes collapsible-up {
+  from {
+    height: var(--radix-collapsible-content-height, var(--collapsible-panel-height, auto));
+        }
+  to {
+    height: 0;
+        }
+    }
+}
+
+:root {
+    --background: oklch(1 0 0);
+    --foreground: oklch(0.145 0 0);
+    --card: oklch(1 0 0);
+    --card-foreground: oklch(0.145 0 0);
+    --popover: oklch(1 0 0);
+    --popover-foreground: oklch(0.145 0 0);
+    --primary: oklch(0.205 0 0);
+    --primary-foreground: oklch(0.985 0 0);
+    --secondary: oklch(0.97 0 0);
+    --secondary-foreground: oklch(0.205 0 0);
+    --muted: oklch(0.97 0 0);
+    --muted-foreground: oklch(0.556 0 0);
+    --accent: oklch(0.97 0 0);
+    --accent-foreground: oklch(0.205 0 0);
+    --destructive: oklch(0.577 0.245 27.325);
+    --border: oklch(0.922 0 0);
+    --input: oklch(0.922 0 0);
+    --ring: oklch(0.708 0 0);
+    --chart-1: oklch(0.87 0 0);
+    --chart-2: oklch(0.556 0 0);
+    --chart-3: oklch(0.439 0 0);
+    --chart-4: oklch(0.371 0 0);
+    --chart-5: oklch(0.269 0 0);
+    --radius: 0.625rem;
+    --sidebar: oklch(0.985 0 0);
+    --sidebar-foreground: oklch(0.145 0 0);
+    --sidebar-primary: oklch(0.205 0 0);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.97 0 0);
+    --sidebar-accent-foreground: oklch(0.205 0 0);
+    --sidebar-border: oklch(0.922 0 0);
+    --sidebar-ring: oklch(0.708 0 0);
+}
+
+.dark {
+    --background: oklch(0.145 0 0);
+    --foreground: oklch(0.985 0 0);
+    --card: oklch(0.205 0 0);
+    --card-foreground: oklch(0.985 0 0);
+    --popover: oklch(0.205 0 0);
+    --popover-foreground: oklch(0.985 0 0);
+    --primary: oklch(0.922 0 0);
+    --primary-foreground: oklch(0.205 0 0);
+    --secondary: oklch(0.269 0 0);
+    --secondary-foreground: oklch(0.985 0 0);
+    --muted: oklch(0.269 0 0);
+    --muted-foreground: oklch(0.708 0 0);
+    --accent: oklch(0.269 0 0);
+    --accent-foreground: oklch(0.985 0 0);
+    --destructive: oklch(0.704 0.191 22.216);
+    --border: oklch(1 0 0 / 10%);
+    --input: oklch(1 0 0 / 15%);
+    --ring: oklch(0.556 0 0);
+    --chart-1: oklch(0.87 0 0);
+    --chart-2: oklch(0.556 0 0);
+    --chart-3: oklch(0.439 0 0);
+    --chart-4: oklch(0.371 0 0);
+    --chart-5: oklch(0.269 0 0);
+    --sidebar: oklch(0.205 0 0);
+    --sidebar-foreground: oklch(0.985 0 0);
+    --sidebar-primary: oklch(0.488 0.243 264.376);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.269 0 0);
+    --sidebar-accent-foreground: oklch(0.985 0 0);
+    --sidebar-border: oklch(1 0 0 / 10%);
+    --sidebar-ring: oklch(0.556 0 0);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+    }
+  body {
+    @apply bg-background text-foreground;
+    }
+  html {
+    @apply font-sans;
+    }
+}
+
+@custom-variant data-open (&:where([data-state="open"], [data-open]:not([data-open="false"])));
+
+@custom-variant data-closed (&:where([data-state="closed"], [data-closed]:not([data-closed="false"])));
+
+/* ════════════════════════════════════════════════════════════════════════
+   pi-gangway 主题层
+   追加内容 —— 上方的 @import / @theme / :root / .dark 一律未改动。
+   这里做两件事：
+     1. 把 shadcn 的暗色令牌调成带蓝相的石墨色（纯中性灰在长时间注视下发闷）
+     2. 补一组语义令牌（surface / line / brand / ok / warn / bad / peer / diff）
+        全部走 CSS 变量，亮色主题仍然可用。
+   ════════════════════════════════════════════════════════════════════════ */
+
+@theme inline {
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, "JetBrains Mono",
+    "Roboto Mono", Menlo, Consolas, monospace;
+
+  --color-surface: var(--pg-surface);
+  --color-surface-2: var(--pg-surface-2);
+  --color-surface-3: var(--pg-surface-3);
+  --color-line: var(--pg-line);
+  --color-line-strong: var(--pg-line-strong);
+  --color-brand: var(--pg-brand);
+  --color-ok: var(--pg-ok);
+  --color-warn: var(--pg-warn);
+  --color-bad: var(--pg-bad);
+  --color-peer: var(--pg-peer);
+  --color-diff-add: var(--pg-diff-add);
+  --color-diff-del: var(--pg-diff-del);
+
+  --animate-peer-pulse: pg-peer-pulse 2.4s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  --animate-peer-ring: pg-peer-ring 2s cubic-bezier(0, 0, 0.2, 1) infinite;
+  --animate-live: pg-live 2s ease-in-out infinite;
+  --animate-rise: pg-rise 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+
+  /*
+   * 🔴 关键帧里【不要】用 color-mix()：Lightning CSS 会把整条规则吞掉，
+   *    编译出一个空的 @keyframes（实测踩过）。
+   *    所以这里只动 opacity / transform，颜色一律由元素自身的 bg-* 令牌决定，
+   *    主题切换照样生效。
+   */
+  @keyframes pg-peer-pulse {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.5;
+    }
+  }
+  @keyframes pg-peer-ring {
+    0% {
+      transform: scale(1);
+      opacity: 0.55;
+    }
+    70%,
+    100% {
+      transform: scale(2.4);
+      opacity: 0;
+    }
+  }
+  @keyframes pg-live {
+    0%,
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+    50% {
+      opacity: 0.45;
+      transform: scale(0.82);
+    }
+  }
+  @keyframes pg-rise {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}
+
+:root {
+  /* 浅色模式：纯黑白灰，层次靠阴影；只有 ok/warn/bad/peer 这几个语义色带颜色 */
+  --background: oklch(1 0 0);
+  --sidebar: oklch(0.985 0 0);
+  --pg-surface: oklch(0.985 0 0);
+  --pg-surface-2: oklch(0.96 0 0);
+  --pg-surface-3: oklch(0.93 0 0);
+  --pg-line: oklch(0 0 0 / 10%);
+  --pg-line-strong: oklch(0 0 0 / 19%);
+  --pg-brand: oklch(0.145 0 0);
+  --pg-ok: oklch(0.52 0.14 166);
+  --pg-warn: oklch(0.6 0.15 72);
+  --pg-bad: oklch(0.55 0.2 25);
+  --pg-peer: oklch(0.52 0.2 340);
+  --pg-diff-add: oklch(0.48 0.14 168);
+  --pg-diff-del: oklch(0.55 0.2 25);
+  --pg-grain: 0.012;
+}
+
+.dark {
+  /* 石墨蓝基底，覆盖 shadcn 的纯中性灰 */
+  --background: oklch(0.163 0.007 255);
+  --foreground: oklch(0.955 0.004 255);
+  --card: oklch(0.205 0.008 255);
+  --card-foreground: oklch(0.955 0.004 255);
+  --popover: oklch(0.215 0.009 255);
+  --popover-foreground: oklch(0.955 0.004 255);
+  --primary: oklch(0.84 0.1 208);
+  --primary-foreground: oklch(0.2 0.03 230);
+  --secondary: oklch(0.262 0.009 255);
+  --secondary-foreground: oklch(0.93 0.005 255);
+  --muted: oklch(0.245 0.009 255);
+  --muted-foreground: oklch(0.685 0.013 255);
+  --accent: oklch(0.285 0.011 255);
+  --accent-foreground: oklch(0.955 0.004 255);
+  --destructive: oklch(0.68 0.19 24);
+  --border: oklch(1 0 0 / 8%);
+  --input: oklch(1 0 0 / 12%);
+  --ring: oklch(0.84 0.1 208 / 55%);
+  --sidebar: oklch(0.188 0.008 255);
+  --sidebar-foreground: oklch(0.955 0.004 255);
+  --sidebar-primary: oklch(0.84 0.1 208);
+  --sidebar-primary-foreground: oklch(0.2 0.03 230);
+  --sidebar-accent: oklch(0.262 0.009 255);
+  --sidebar-accent-foreground: oklch(0.955 0.004 255);
+  --sidebar-border: oklch(1 0 0 / 8%);
+  --sidebar-ring: oklch(0.84 0.1 208 / 55%);
+
+  --pg-surface: oklch(0.205 0.008 255);
+  --pg-surface-2: oklch(0.243 0.009 255);
+  --pg-surface-3: oklch(0.284 0.01 255);
+  --pg-line: oklch(1 0 0 / 7%);
+  --pg-line-strong: oklch(1 0 0 / 13%);
+  --pg-brand: oklch(0.84 0.1 208);
+  --pg-ok: oklch(0.79 0.14 168);
+  --pg-warn: oklch(0.83 0.15 82);
+  --pg-bad: oklch(0.7 0.18 24);
+  --pg-peer: oklch(0.74 0.17 340);
+  --pg-diff-add: oklch(0.79 0.14 168);
+  --pg-diff-del: oklch(0.7 0.18 24);
+  --pg-grain: 0.05;
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
+
+  body {
+    overscroll-behavior: none;
+  }
+
+  /* 密集开发者工具：细、扁、不抢戏的滚动条 */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--pg-line-strong) transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 9px;
+    height: 9px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--pg-line-strong);
+    border-radius: 99px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: color-mix(in oklab, var(--pg-brand) 45%, transparent);
+  }
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  ::selection {
+    background: color-mix(in oklab, var(--pg-brand) 32%, transparent);
+  }
+
+  :focus-visible {
+    outline-color: color-mix(in oklab, var(--pg-brand) 60%, transparent);
+  }
+}
+
+/*
+ * 颗粒质感。做成【直接铺背景】而不是 ::after 伪元素 ——
+ * 伪元素版本必须自带 position:relative，会和调用方的 absolute/inset 打架。
+ * 用法：<div aria-hidden className="pg-noise pointer-events-none absolute inset-0" />
+ */
+@utility pg-noise {
+  opacity: var(--pg-grain);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+}
+
+@utility pg-hairline {
+  background-image: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in oklab, var(--pg-brand) 55%, transparent) 18%,
+    color-mix(in oklab, var(--pg-peer) 45%, transparent) 52%,
+    transparent
+  );
+}
+
+@utility pg-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+@utility pg-scroll-y {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
