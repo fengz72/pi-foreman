@@ -20,7 +20,7 @@ export interface ChannelState<T> {
 type Listener = (data: unknown) => void;
 type StatusListener = (status: WsStatus) => void;
 
-class GangwayWsClient {
+class ForemanWsClient {
   private ws: WebSocket | null = null;
   private status: WsStatus = "idle";
   private subs = new Map<string, Set<Listener>>();
@@ -146,7 +146,7 @@ class GangwayWsClient {
   }
 }
 
-export const wsClient = new GangwayWsClient();
+export const wsClient = new ForemanWsClient();
 
 /** 订阅单一 WebSocket 频道的最新快照 */
 export function useWsChannel<T>(channel: string | null): ChannelState<T> {

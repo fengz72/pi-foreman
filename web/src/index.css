@@ -151,7 +151,7 @@
 @custom-variant data-closed (&:where([data-state="closed"], [data-closed]:not([data-closed="false"])));
 
 /* ════════════════════════════════════════════════════════════════════════
-   pi-gangway 主题层
+   pi-foreman 主题层
    追加内容 —— 上方的 @import / @theme / :root / .dark 一律未改动。
    这里做两件事：
      1. 把 shadcn 的暗色令牌调成带蓝相的石墨色（纯中性灰在长时间注视下发闷）

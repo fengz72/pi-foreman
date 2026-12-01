@@ -81,7 +81,7 @@ sshd 方案需要生成 host key、写 authorized_keys、起服务、占端口�
 
 > **已被 D-20 取代**：`ask_peer` 工具落地后，前提（不注册为模型工具）不再成立。
 
-**决定**：`defineTask`（`gangway.ask-peer`），由 GUI/CLI 发起；**不注册为模型工具**。
+**决定**：`defineTask`（`foreman.ask-peer`），由 GUI/CLI 发起；**不注册为模型工具**。
 
 **否决**：`defineTool` 暴露给模型自主调用。
 
@@ -211,7 +211,7 @@ pi-durable **没有任何 proxy 选项**，pi-ai 请求不传 `fetch` 时走 `gl
 
 **决定**：`POST /api/environments`、`DELETE /api/environments/:name`、`.../trust`、`.../deploy`、`.../probe`
 五个端点让「添加环境」变成页面上的四步向导（配置 → 信任 → 部署 → 探测），写入仍落到同一个
-`~/.pi/pi-gangway/config.json`，**不需要重启 serve**。
+`~/.pi/pi-foreman/config.json`，**不需要重启 serve**。
 
 **约束**（不是可调项）：
 
@@ -219,7 +219,7 @@ pi-durable **没有任何 proxy 选项**，pi-ai 请求不传 `fetch` 时走 `gl
    绑 `0.0.0.0` 时写请求一律 403，只读面板不受影响。这是「配置即能力」的最小边界，而不是完整 ACL。
 2. **字段走白名单**（`ENV_WRITABLE_FIELDS`）。不接受任意键：`config.json` 里多一个键就等于多一种能力。
 3. **host key 永不自动接受**。`POST .../trust` 不传 `lines` 只扫描并回指纹；传 `lines` 才写入 known_hosts，
-   且那必须是用户刚看到的那几行。没有「扫完顺手接受」这条代码路径（与 CLI `gangway trust` 同一语义）。
+   且那必须是用户刚看到的那几行。没有「扫完顺手接受」这条代码路径（与 CLI `foreman trust` 同一语义）。
 4. **写盘先于内存**：`setEnvironment` / `removeEnvironment` 只做「校验 + 落盘」，返回新的环境映射；
    内存变更的唯一入口是 `EnvManager.replaceEnvironments()`，它同时负责丢掉受影响的
    Connection / ExecutionEnv / PATH 探测缓存 —— 改了 host 还复用旧连接是**静默连错机器**。
@@ -282,7 +282,7 @@ park 等 B 回答，答案作为 tool result 回到 A。`ask_peer` 新增 `targe
 **删除**：用户触发的 `startAskAsync` / `adoptAnswer` / 广播 / 群聊室（`rooms.mjs`）/ `feed.mjs` /
 `PeerApproval` 放行门与 `/api/tasks/:id/approve` / 消息流与任务图两个面板 / 两个弹窗 /
 `asks`·`rooms`·`tasks` 三个 WS 频道 / `peer.requireApproval`·`peer.maxRoomHops`。
-`AsksDoc` 保留，只作为防环账本（`status=waiting` 的记录）。`gangway ask` CLI 保留（同步、无头、打印回答），去掉 `--adopt`。
+`AsksDoc` 保留，只作为防环账本（`status=waiting` 的记录）。`foreman ask` CLI 保留（同步、无头、打印回答），去掉 `--adopt`。
 
 **否决**：
 - 继续维护"用户触发 → feed → 采纳"链：与工具路径完全重复，且 D-06 的死锁前提已被 `maxDepth(2)` + `visited` 解决。

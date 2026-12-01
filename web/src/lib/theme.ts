@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 export type Theme = "light" | "dark" | "system";
 export type ResolvedTheme = "light" | "dark";
 
-const THEME_KEY = "pi-gangway:theme";
+const THEME_KEY = "pi-foreman:theme";
 const listeners = new Set<() => void>();
 
 function getStoredTheme(): Theme {

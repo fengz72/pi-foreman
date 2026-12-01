@@ -17,14 +17,14 @@ src/harness.mjs ── openFleet()
    │   ├── ConversationIndex（conversationId ↔ 环境/cwd，JSON sidecar）
    │   └── createFleetRegistry() = 内置任务 + CodingTools + PeerExtension
    │
-   ├── src/tasks/ask-peer.mjs   跨环境问答 durable Task（CLI `gangway ask` 同步版）
+   ├── src/tasks/ask-peer.mjs   跨环境问答 durable Task（CLI `foreman ask` 同步版）
    ├── src/tasks/peer-tools.mjs ask_peer parked tool + list_envs + 拓扑 section（agent 自主协作）
    ├── src/envs.mjs             EnvManager：Connection + ExecutionEnv 双层缓存
    │        └── @earendil-works/pi-env ── SSH ──> 远端 daemon（musl 静态 2MB）
    ├── src/stores.mjs           pi 的 auth.json / models-store.json 适配器
    └── src/bootstrap.mjs        CA 兜底 + undici 代理 + 版本锁步断言（必须最先执行）
 
-~/.pi/pi-gangway/
+~/.pi/pi-foreman/
    config.json · session.sqlite(+wal/shm) · ssh/known_hosts
 ```
 
@@ -56,7 +56,7 @@ GUI：用户 /name 给 B 的会话起名 → 在 A 的输入框写「@名字 问
         2. handle.admit(tx, {…, notify:{taskId, key:"answered"}}) 与 sleep 同一 commit → park
         3. B 的会话像收到普通 user 消息一样回答 → submission settle → SubmissionSettled 唤醒 A 的工具调用
         4. 答案作为 tool result 回到 A 的上下文（没有「采纳」这一步）
-CLI `gangway ask A B "问题"` 走同一套机制，但用 AskPeer durable Task（ask-peer.mjs）
+CLI `foreman ask A B "问题"` 走同一套机制，但用 AskPeer durable Task（ask-peer.mjs）
 
 CLI / 测试同步版（AskPeer Task）：
    1. harness.commit(tx => tx.createTask(AskPeer, input, {ownership:conversation, conversationId: A}))
@@ -151,8 +151,8 @@ POST   /api/environments/:name/probe        立即探测（会启动 daemon，20
 ## 存储
 
 - `session.sqlite`（WAL）—— 所有环境所有会话；**单向门**：新版 task 版本写的库旧 Harness 打不开
-- durable doc（同一 SQLite）：`gangway.conv-meta` 会话元数据、`gangway.asks` 进行中的跨环境提问账本
-- `ssh/known_hosts` —— **pi-gangway 自己的信任锚**，0600，绝不复用 `~/.ssh/known_hosts`
+- durable doc（同一 SQLite）：`foreman.conv-meta` 会话元数据、`foreman.asks` 进行中的跨环境提问账本
+- `ssh/known_hosts` —— **pi-foreman 自己的信任锚**，0600，绝不复用 `~/.ssh/known_hosts`
 
 ## 安全模型
 

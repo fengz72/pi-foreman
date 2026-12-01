@@ -1,5 +1,5 @@
 /**
- * 左栏底部：与 gangway serve 的连接状态 + 主题切换。
+ * 左栏底部：与 foreman serve 的连接状态 + 主题切换。
  * 正常时只有一个绿点；断开 / 重连时才出文字。默认模型不在这里——输入框底部的模型芯片已经有。
  */
 import { MonitorIcon, MoonIcon, SunIcon, WifiIcon, WifiOffIcon } from "lucide-react";
@@ -13,7 +13,7 @@ export function SidebarFooter() {
   const down = globalStatus === "error";
   const connecting = globalStatus === "connecting";
   const ThemeIcon = theme === "light" ? SunIcon : theme === "dark" ? MoonIcon : MonitorIcon;
-  const statusTitle = down ? "与 gangway serve 断开" : connecting ? "正在重连 gangway serve" : "已连接 gangway serve";
+  const statusTitle = down ? "与 foreman serve 断开" : connecting ? "正在重连 foreman serve" : "已连接 foreman serve";
 
   return (
     <div className="border-line flex items-center gap-1 border-t px-2 py-1.5">

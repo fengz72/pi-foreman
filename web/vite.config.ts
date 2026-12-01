@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath, URL } from "node:url";
 
-// 开发时 Vite 跑在 5173，把 /api（含 WebSocket /api/ws）代理到 gangway serve 的 8788。
+// 开发时 Vite 跑在 5173，把 /api（含 WebSocket /api/ws）代理到 foreman serve 的 8788。
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {

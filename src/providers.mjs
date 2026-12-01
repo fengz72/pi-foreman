@@ -540,7 +540,7 @@ export class LoginSessionManager {
 
     void (async () => {
       try {
-        await this.#models.login(providerId, authType, interaction, { agentName: "pi-gangway" });
+        await this.#models.login(providerId, authType, interaction, { agentName: "pi-foreman" });
         await refreshAllModels(this.#models, { allowNetwork: true, providers: [providerId] }).catch(() => {});
         session.status = "done";
         session.pendingPrompt = null;

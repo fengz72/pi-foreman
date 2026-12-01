@@ -14,7 +14,7 @@ const KIND_MAP = {
   "pi.system": "system",
   "pi.reset": "reset",
   "pi.compaction": "compaction",
-  "gangway.exec": "exec",
+  "foreman.exec": "exec",
 };
 
 export function entryKind(rawKind) {
@@ -250,7 +250,7 @@ function emptyTotals() {
   return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, totalTokens: 0, cost: 0 };
 }
 
-export const ASK_PEER_TASK_KIND = "gangway.ask-peer";
+export const ASK_PEER_TASK_KIND = "foreman.ask-peer";
 
 export function projectTaskGraph(graph) {
   const tasks = graph?.tasks;
@@ -282,7 +282,7 @@ export function projectTaskNode(node) {
     view.until = st.until;
     view.signals = (st.signals ?? []).map((s) => ({ signal: s.signal, key: s.key }));
     view.awaitingPeer = view.signals.some((s) => s.signal === "pi.submission-settled");
-    view.awaitingApproval = view.signals.some((s) => s.signal === "gangway.peer-approval");
+    view.awaitingApproval = view.signals.some((s) => s.signal === "foreman.peer-approval");
   }
   if (st.status === "completing") view.outcomeStatus = st.outcome;
   view.label = taskLabel(view);

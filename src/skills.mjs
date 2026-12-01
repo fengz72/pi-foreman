@@ -4,7 +4,7 @@
  * 社区标准双层模型（Agent 在本地，执行在远端）：
  *   1. 目标环境目录（随 <cwd> 走）：自动扫描 `<cwd>/AGENTS.md`、`<cwd>/.agents/skills/`、`<cwd>/.pi/skills/`；
  *      Agent 用原生的 `read` / `bash` 直接阅读和运行其中脚本。
- *   2. 控制端本地个人 Skill 库：`~/.agents/skills/`、`~/.pi/agent/skills/`（及 `PI_GANGWAY_SKILLS_DIR`）；
+ *   2. 控制端本地个人 Skill 库：`~/.agents/skills/`、`~/.pi/agent/skills/`（及 `PI_FOREMAN_SKILLS_DIR`）；
  *      可在目录配置中勾选（零侵入，Agent 通过 `read_skill` 读取正文），也可一键推送安装到目标 `<cwd>/.agents/skills/`。
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -63,7 +63,7 @@ export function listLocalSkills() {
     join(homedir(), ".agents", "skills"),
     join(piAgentDir(), "skills"),
   ];
-  const extra = process.env.PI_GANGWAY_SKILLS_DIR;
+  const extra = process.env.PI_FOREMAN_SKILLS_DIR;
   if (extra) {
     for (const part of extra.split(/[:;,]/).map((s) => s.trim()).filter(Boolean)) {
       roots.unshift(resolve(part));

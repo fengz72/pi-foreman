@@ -559,7 +559,7 @@ export function AddEnvDialog() {
                 </div>
                 <div>
                   <FieldLabel className="mb-1">守护进程路径</FieldLabel>
-                  <TextInput value={daemonPath} onChange={(e) => setDaemonPath(e.target.value)} placeholder={isDocker ? "/opt/pi-gangway/pi-env" : "自动探测"} className="pg-num font-mono" />
+                  <TextInput value={daemonPath} onChange={(e) => setDaemonPath(e.target.value)} placeholder={isDocker ? "/opt/pi-foreman/pi-env" : "自动探测"} className="pg-num font-mono" />
                 </div>
                 <div>
                   <FieldLabel className="mb-1">附加 PATH</FieldLabel>

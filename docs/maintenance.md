@@ -55,7 +55,7 @@
 
 ## 3. 数据与清理
 
-- `session.sqlite` 会持续增长；**没有 prune 命令**（roadmap）。会话数多时 `gangway conversations` 查看
+- `session.sqlite` 会持续增长；**没有 prune 命令**（roadmap）。会话数多时 `foreman conversations` 查看
 - 会话元数据（环境 / cwd / 标题 / 归档）与 AsksDoc 都在 `session.sqlite` 的 durable doc 里；首次启动会自动导入旧的 `conversations.json`
 - 远端 daemon 在 `~/.pi/mobile/tools/pi-env-<sha256前32>`（裸 SSH）或配置的 `daemonPath`（容器）；旧版本文件需手工清
 

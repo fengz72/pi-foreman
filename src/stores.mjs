@@ -10,7 +10,7 @@
  * ⚠️ CredentialStore.modify 要求「按 provider id 互斥，若底层支持则跨进程互斥」。
  *    这里用进程内的 promise 链做串行化 + 原子写。跨进程互斥没做（pi 自己也是
  *    best-effort：文档明说 "Best-effort stores ... are valid implementations"）。
- *    如果 pi 和 gangway 同时刷新同一个 provider 的 token，理论上会互相覆盖。
+ *    如果 pi 和 foreman 同时刷新同一个 provider 的 token，理论上会互相覆盖。
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";

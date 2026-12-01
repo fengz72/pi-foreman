@@ -10,7 +10,7 @@ import { join } from "node:path";
 import WebSocket from "ws";
 
 const dir = mkdtempSync(join(tmpdir(), "pi-gw-cfg-"));
-process.env.PI_GANGWAY_DATA_DIR = dir;
+process.env.PI_FOREMAN_DATA_DIR = dir;
 
 const { bootstrap } = await import("../src/bootstrap.mjs");
 await bootstrap();
@@ -186,13 +186,13 @@ try {
     `预期给出明确信任提示，实际: ${untrustedProbe.json.error}`,
   );
 
-  // 7. 验证 v1 known_hosts (pi-gangway-<env>) 在 loadConfig() 时自动迁移为 v2 (pi-gangway-host-<host>)
+  // 7. 验证 v1 known_hosts (pi-foreman-<env>) 在 loadConfig() 时自动迁移为 v2 (pi-foreman-host-<host>)
   const khDir = mkdtempSync(join(tmpdir(), "pi-gw-kh-"));
   try {
     const khPaths = dataPaths(khDir);
     mkdirSync(khPaths.sshDir, { recursive: true, mode: 0o700 });
     const fakeKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl";
-    writeFileSync(khPaths.knownHosts, `pi-gangway-srv1 ${fakeKey}\n`, { mode: 0o600 });
+    writeFileSync(khPaths.knownHosts, `pi-foreman-srv1 ${fakeKey}\n`, { mode: 0o600 });
     writeFileSync(khPaths.config, JSON.stringify({
       version: 1,
       environments: {
@@ -206,8 +206,8 @@ try {
     assert.equal(hostName, "srv1");
     assert.equal(isHostTrusted(target), true, "v1 known_hosts 应自动迁移到 v2 hostKeyAlias");
     const khContent = readFileSync(khPaths.knownHosts, "utf8");
-    assert.ok(khContent.includes(`pi-gangway-srv1 ${fakeKey}`), "原有 v1 条目应保留");
-    assert.ok(khContent.includes(`pi-gangway-host-srv1 ${fakeKey}`), "应追加 v2 主机别名条目");
+    assert.ok(khContent.includes(`pi-foreman-srv1 ${fakeKey}`), "原有 v1 条目应保留");
+    assert.ok(khContent.includes(`pi-foreman-host-srv1 ${fakeKey}`), "应追加 v2 主机别名条目");
   } finally {
     rmSync(khDir, { recursive: true, force: true });
   }

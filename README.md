@@ -1,4 +1,4 @@
-# pi-gangway
+# pi-foreman
 
 在本地机器上运行一个控制台，指挥分布在**远程服务器 / Docker 容器**里的 AI coding agent 做开发工作。
 Agent 的循环、存储、凭据全部留在本地；**只有工具执行落在远端**。
@@ -29,21 +29,21 @@ Agent 的循环、存储、凭据全部留在本地；**只有工具执行落在
 npm install
 
 # 1. 生成配置并编辑
-gangway init
-$EDITOR ~/.pi/pi-gangway/config.json
+foreman init
+$EDITOR ~/.pi/pi-foreman/config.json
 
 # 2. 信任 host key（显示指纹，人工带外核对后才写入）
-gangway trust <env-name>          # 只看指纹
-gangway trust <env-name> --yes    # 核对无误后接受
+foreman trust <env-name>          # 只看指纹
+foreman trust <env-name> --yes    # 核对无误后接受
 
 # 3. 部署 daemon（裸 SSH 环境会自动部署；容器环境走 docker cp + 哈希校验）
-gangway deploy <env-name>
+foreman deploy <env-name>
 
 # 4. 全链路体检
-gangway doctor
+foreman doctor
 
 # 5. 启动服务（GUI 与 Harness 必须同进程）
-gangway serve                     # http://127.0.0.1:8788
+foreman serve                     # http://127.0.0.1:8788
 ```
 
 开发态前端：
@@ -56,21 +56,21 @@ cd web && npm install && npm run dev   # http://127.0.0.1:5173，/api 代理到 
 
 | 命令 | 作用 |
 |---|---|
-| `gangway doctor` | 全链路体检：Node / CA / 版本锁步 / 代理→LLM / 各环境连通性 + RTT + 远端工具 |
-| `gangway init` | 生成起始配置 |
-| `gangway envs` | 列出并探测所有环境（在线状态、延迟评级） |
-| `gangway trust <name> [--yes]` | 扫描 / 接受 host key（**永不自动接受**） |
-| `gangway deploy <name>` | 部署 daemon 到环境 |
-| `gangway ask <from> <to> "<问题>" [--timeout 秒] [--new]` | 跨环境提问（无头版，打印回答） |
-| `gangway serve [--port 8788] [--host 127.0.0.1]` | 启动 HTTP + SSE 服务 + GUI |
-| `gangway models` | 列出当前 provider 可用模型 |
-| `gangway conversations` | 列出已登记会话（找 id 用） |
+| `foreman doctor` | 全链路体检：Node / CA / 版本锁步 / 代理→LLM / 各环境连通性 + RTT + 远端工具 |
+| `foreman init` | 生成起始配置 |
+| `foreman envs` | 列出并探测所有环境（在线状态、延迟评级） |
+| `foreman trust <name> [--yes]` | 扫描 / 接受 host key（**永不自动接受**） |
+| `foreman deploy <name>` | 部署 daemon 到环境 |
+| `foreman ask <from> <to> "<问题>" [--timeout 秒] [--new]` | 跨环境提问（无头版，打印回答） |
+| `foreman serve [--port 8788] [--host 127.0.0.1]` | 启动 HTTP + SSE 服务 + GUI |
+| `foreman models` | 列出当前 provider 可用模型 |
+| `foreman conversations` | 列出已登记会话（找 id 用） |
 
-## 配置（`~/.pi/pi-gangway/config.json`）
+## 配置（`~/.pi/pi-foreman/config.json`）
 
-数据目录可用 `PI_GANGWAY_DATA_DIR` 覆盖。**能派生的值一律不存**（knownHostsFile / hostKeyAlias / envId / daemon 路径都按环境名派生）。
+数据目录可用 `PI_FOREMAN_DATA_DIR` 覆盖。**能派生的值一律不存**（knownHostsFile / hostKeyAlias / envId / daemon 路径都按环境名派生）。
 
-`environments` 既可以手写，也可以从 GUI 环境栏的 `+` 添加（`gangway trust` / `gangway deploy` 的向导版）。
+`environments` 既可以手写，也可以从 GUI 环境栏的 `+` 添加（`foreman trust` / `foreman deploy` 的向导版）。
 写入口**只对本机 127.0.0.1 开放**，且只接受白名单字段 —— 见 [`docs/decisions.md`](docs/decisions.md) D-18。
 
 ```jsonc

@@ -1,18 +1,18 @@
 #!/usr/bin/env node
 /**
- * gangway CLI（v2）
+ * foreman CLI（v2）
  *
- *   gangway doctor                 全链路体检（Node/CA/版本锁步/已发现扩展/代理/各环境）
- *   gangway init                   生成 v2 起始配置（含 local + 示例 host/container）
- *   gangway login [provider]       交互式登录任意 Pi / 内置 Provider（凭据共享 ~/.pi/agent/auth.json）
- *   gangway logout [provider]      登出指定 Provider
- *   gangway models                 列出全部已登录 Provider 的可用模型
- *   gangway envs                   列出并探测所有环境（支持 4 种环境）
- *   gangway trust <name> [--yes] [--reset]   扫描/接受/重置 host key
- *   gangway deploy <name>          部署 daemon 到环境（支持 local-docker / ssh-host / ssh-docker）
- *   gangway ask <from> <to> "<问题>" [--timeout 秒] [--new]
- *   gangway serve [--port 8788] [--host 127.0.0.1]
- *   gangway conversations          列出已登记会话
+ *   foreman doctor                 全链路体检（Node/CA/版本锁步/已发现扩展/代理/各环境）
+ *   foreman init                   生成 v2 起始配置（含 local + 示例 host/container）
+ *   foreman login [provider]       交互式登录任意 Pi / 内置 Provider（凭据共享 ~/.pi/agent/auth.json）
+ *   foreman logout [provider]      登出指定 Provider
+ *   foreman models                 列出全部已登录 Provider 的可用模型
+ *   foreman envs                   列出并探测所有环境（支持 4 种环境）
+ *   foreman trust <name> [--yes] [--reset]   扫描/接受/重置 host key
+ *   foreman deploy <name>          部署 daemon 到环境（支持 local-docker / ssh-host / ssh-docker）
+ *   foreman ask <from> <to> "<问题>" [--timeout 秒] [--new]
+ *   foreman serve [--port 8788] [--host 127.0.0.1]
+ *   foreman conversations          列出已登记会话
  */
 import { createInterface } from "node:readline/promises";
 import { bootstrap, installedPiVersion } from "./bootstrap.mjs";
@@ -49,7 +49,7 @@ const boot = await bootstrap(cfg.proxy);
 if (command === "init") { await cmdInit(); process.exit(0); }
 
 const { EnvManager, describeError } = await import("./envs.mjs");
-const envs = new EnvManager(cfg, dir, { onLog: (n, t) => process.env.PI_GANGWAY_DEBUG && console.error(`[${n}] ${t}`) });
+const envs = new EnvManager(cfg, dir, { onLog: (n, t) => process.env.PI_FOREMAN_DEBUG && console.error(`[${n}] ${t}`) });
 
 try {
   switch (command) {
@@ -93,14 +93,14 @@ async function cmdInit() {
   saveConfig(template, dir);
   console.log(`已写入 v2 配置: ${file}`);
   console.log(`\n下一步:`);
-  console.log(`  1. gangway login                  # 登录一个模型 Provider（自动识别已安装的第三方 provider 扩展）`);
-  console.log(`  2. gangway serve                  # 启动控制台，在页面左侧添加主机 / 发现容器`);
-  console.log(`  3. gangway doctor                 # 全链路体检`);
+  console.log(`  1. foreman login                  # 登录一个模型 Provider（自动识别已安装的第三方 provider 扩展）`);
+  console.log(`  2. foreman serve                  # 启动控制台，在页面左侧添加主机 / 发现容器`);
+  console.log(`  3. foreman doctor                 # 全链路体检`);
 }
 
 async function cmdDoctor() {
   const piVer = installedPiVersion();
-  console.log(`\x1b[1mgangway doctor\x1b[0m  (pi ${piVer}, Node ${process.versions.node}, ${process.platform}/${process.arch})`);
+  console.log(`\x1b[1mforeman doctor\x1b[0m  (pi ${piVer}, Node ${process.versions.node}, ${process.platform}/${process.arch})`);
   console.log(`数据目录: ${dir}`);
 
   head("1. 运行时");
@@ -127,7 +127,7 @@ async function cmdDoctor() {
   const providers = await listProvidersWithAuth(models, extensionProviders);
   const loggedIn = providers.filter((p) => p.loggedIn);
   if (loggedIn.length === 0) {
-    warn("还没有已登录的 Provider → 运行: gangway login");
+    warn("还没有已登录的 Provider → 运行: foreman login");
   } else {
     for (const p of loggedIn) {
       ok(`${p.name} (${p.id}) · 已登录 (${p.authSource ?? p.authType}) · ${p.modelCount} 个模型${p.baseUrl ? ` · ${p.baseUrl}` : ""}`);
@@ -146,7 +146,7 @@ async function cmdDoctor() {
       if (hostCfg?.type === "ssh") {
         const { target } = sshTargetFor(envCfg.host, cfg, dir);
         const trusted = await isTrusted(target);
-        if (!trusted) { warn(`host key 未信任 → 运行: gangway trust ${envCfg.host}`); continue; }
+        if (!trusted) { warn(`host key 未信任 → 运行: foreman trust ${envCfg.host}`); continue; }
         ok("host key 已信任");
       }
       const cwd = envCfg.cwd ?? (hostCfg?.type === "local" ? process.cwd() : "/tmp");
@@ -219,7 +219,7 @@ async function cmdLogin(targetProvider) {
         else if (ev.type === "device_code") console.log(`\n打开 ${ev.verificationUri} 并输入验证码: \x1b[1m${ev.userCode}\x1b[0m`);
         else if (ev.type === "info" || ev.type === "progress") info(ev.message);
       },
-    }, { agentName: "pi-gangway" });
+    }, { agentName: "pi-foreman" });
 
     await refreshAllModels(models, { allowNetwork: true, providers: [chosenId] });
     const count = models.getModels(chosenId).length;
@@ -257,7 +257,7 @@ async function cmdModels() {
   const providers = await listProvidersWithAuth(models, extensionProviders);
   const avail = await listAvailableModels(models);
   if (!avail.length) {
-    console.log("  (当前没有可用模型 —— 运行 `gangway login` 登录一个 Provider)");
+    console.log("  (当前没有可用模型 —— 运行 `foreman login` 登录一个 Provider)");
     return;
   }
 
@@ -283,7 +283,7 @@ async function cmdModels() {
 
 async function cmdEnvs() {
   const names = envs.names();
-  if (names.length === 0) { console.log("没有配置环境。运行 gangway init"); return; }
+  if (names.length === 0) { console.log("没有配置环境。运行 foreman init"); return; }
   console.log(`\x1b[1m环境列表\x1b[0m\n`);
   for (const name of names) {
     const envCfg = cfg.environments[name];
@@ -299,7 +299,7 @@ async function cmdEnvs() {
 }
 
 async function cmdTrust(name) {
-  if (!name) { console.error("用法: gangway trust <host|env> [--yes] [--reset]"); process.exit(2); }
+  if (!name) { console.error("用法: foreman trust <host|env> [--yes] [--reset]"); process.exit(2); }
   const { target } = sshTargetFor(name, cfg, dir);
   if (flag("reset")) {
     await envs.forgetTrust(name);
@@ -311,7 +311,7 @@ async function cmdTrust(name) {
     scanned = await envs.scanTrust(name);
   } catch (e) {
     if (e?.constructor?.name === "HostKeyChangedError") {
-      console.error(`\x1b[31m⚠️  HOST KEY 已变更\x1b[0m —— 请确认后运行: gangway trust ${name} --reset --yes`);
+      console.error(`\x1b[31m⚠️  HOST KEY 已变更\x1b[0m —— 请确认后运行: foreman trust ${name} --reset --yes`);
       process.exit(1);
     }
     throw e;
@@ -321,7 +321,7 @@ async function cmdTrust(name) {
   console.log(`\n原始行:\n${scanned.lines.map((l) => `  ${l}`).join("\n")}`);
 
   if (!flag("yes")) {
-    console.log(`\n核对无误后运行: gangway trust ${name} --yes`);
+    console.log(`\n核对无误后运行: foreman trust ${name} --yes`);
     return;
   }
   await envs.acceptTrust(name, scanned.lines);
@@ -329,7 +329,7 @@ async function cmdTrust(name) {
 }
 
 async function cmdDeploy(name) {
-  if (!name) { console.error("用法: gangway deploy <name>"); process.exit(2); }
+  if (!name) { console.error("用法: foreman deploy <name>"); process.exit(2); }
   const t0 = Date.now();
   const r = await envs.deploy(name);
   ok(`${r.mode} 部署完成 (${Date.now() - t0}ms)`);
@@ -351,7 +351,7 @@ async function cmdAsk(args) {
   }
   const [fromEnv, toEnv, question] = positional;
   if (!fromEnv || !toEnv || !question) {
-    console.error('用法: gangway ask <fromEnv> <toEnv> "<问题>" [--timeout <秒>] [--new]');
+    console.error('用法: foreman ask <fromEnv> <toEnv> "<问题>" [--timeout <秒>] [--new]');
     process.exit(2);
   }
 
@@ -429,7 +429,7 @@ async function cmdServe(args) {
   });
   svcRef = svc;
 
-  console.log(`\n\x1b[1mpi-gangway v2 服务已启动\x1b[0m`);
+  console.log(`\n\x1b[1mpi-foreman v2 服务已启动\x1b[0m`);
   console.log(`  ${svc.origin}`);
   console.log(`  数据目录: ${dir}`);
   console.log(`  发现扩展: ${discoveredExtensions.length ? discoveredExtensions.map((d) => d.label).join(", ") : "(无)"}`);
@@ -463,7 +463,7 @@ async function cmdConversations() {
     const all = index.all().sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
     if (!all.length) { console.log("  (还没有会话)"); return; }
     console.log(`\n\x1b[1m会话\x1b[0m  共 ${all.length} 个\n`);
-    for (const c of all.slice(0, Number(process.env.GANGWAY_LIST_LIMIT ?? 30))) {
+    for (const c of all.slice(0, Number(process.env.FOREMAN_LIST_LIMIT ?? 30))) {
       const when = c.createdAt ? new Date(c.createdAt).toISOString().slice(0, 16).replace("T", " ") : "-";
       console.log(`  #${String(c.conversationId).padEnd(5)} ${String(c.env).padEnd(12)} ${when}  ${c.title ?? ""}`);
     }

@@ -1,7 +1,7 @@
 /**
  * 跨环境问答（CLI / 测试使用的同步版 durable Task）。
  *
- * - Task `gangway.ask-peer`：投递问题给对端会话并在同一 commit 里 park 等 SubmissionSettled。
+ * - Task `foreman.ask-peer`：投递问题给对端会话并在同一 commit 里 park 等 SubmissionSettled。
  * - GUI 里的协作走 `peer-tools.mjs` 的 `ask_peer` 工具，不经过本文件。
  */
 import { SubmissionSettled, defineExtension, defineTask } from "@earendil-works/pi-durable";
@@ -9,8 +9,8 @@ import {
   entryToText, isWakeExpired, projectSubmission, projectTaskOutcome, signalValue,
 } from "../projection.mjs";
 
-export const TASK_NAME = "gangway.ask-peer";
-export const EXTENSION_NAME = "gangway-peer";
+export const TASK_NAME = "foreman.ask-peer";
+export const EXTENSION_NAME = "foreman-peer";
 const SIGNAL_KEY = "answered";
 
 export const AskPeer = defineTask({

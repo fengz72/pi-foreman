@@ -2,15 +2,15 @@
  * 基于 pi-durable defineDoc 的 SQLite 事务化持久化状态（彻底取代 conversations.json 与 feed.jsonl）。
  *
  * 两份 session 级文档：
- *   1. ConvMetaDoc (gangway.conv-meta) —— 会话与环境、cwd、标题、归档状态映射（与创建、/cd、fork 同步）
- *   2. AsksDoc     (gangway.asks)      —— 进行中的跨环境提问账本，供 ask_peer 做防环与限深检查
+ *   1. ConvMetaDoc (foreman.conv-meta) —— 会话与环境、cwd、标题、归档状态映射（与创建、/cd、fork 同步）
+ *   2. AsksDoc     (foreman.asks)      —— 进行中的跨环境提问账本，供 ask_peer 做防环与限深检查
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { defineDoc } from "@earendil-works/pi-durable";
 
 export const ConvMetaDoc = defineDoc({
-  kind: "gangway.conv-meta",
+  kind: "foreman.conv-meta",
   version: 1,
   scope: "session",
   initial: () => ({ items: {} }),
@@ -18,7 +18,7 @@ export const ConvMetaDoc = defineDoc({
 });
 
 export const AsksDoc = defineDoc({
-  kind: "gangway.asks",
+  kind: "foreman.asks",
   version: 1,
   scope: "session",
   initial: () => ({ items: {}, order: [] }),

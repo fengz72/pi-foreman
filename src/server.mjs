@@ -940,7 +940,7 @@ export async function startServer(deps) {
 
           const entry = includeInContext
             ? {
-                kind: "gangway.exec",
+                kind: "foreman.exec",
                 data: execData,
                 model: [{
                   role: "user",
@@ -949,7 +949,7 @@ export async function startServer(deps) {
                 }],
               }
             : {
-                kind: "gangway.exec",
+                kind: "foreman.exec",
                 data: execData,
               };
 

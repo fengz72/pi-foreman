@@ -101,7 +101,7 @@ export function createWorkspaceExtension({ cfg, getIndex }) {
   });
 
   return defineExtension({
-    name: "gangway-workspace",
+    name: "foreman-workspace",
     sections: [workspaceSection],
     tools: [readSkillTool],
   });

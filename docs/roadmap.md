@@ -10,7 +10,7 @@
 ### P1 — 清留白
 - [ ] bundle 拆分（`manualChunks`）
 - [ ] `/exec` 结果持久化（加端点 + feed 记录）
-- [ ] 会话 prune 命令（`gangway prune --older-than 30d --keep-titled`）
+- [ ] 会话 prune 命令（`foreman prune --older-than 30d --keep-titled`）
 - [ ] 删除未用的 `tool-group.aui.tsx`
 - [ ] 共享 bind-mount 多环境的 `sharedFsId` 配置化 + 并发写实测（I-17）
 
@@ -39,7 +39,7 @@
 
 ## 不做（反目标）
 
-- 不把 pi-gangway 做成通用 agent 平台 / marketplace
+- 不把 pi-foreman 做成通用 agent 平台 / marketplace
 - 不内置任何 provider 或模型默认偏好
 - 不治理远端文件权限 / 用户 / umask
 - 不维护自己的 LLM 网关（代理只做透传）

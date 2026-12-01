@@ -187,7 +187,7 @@ export class EnvManager {
     if (cached) return cached.connection;
 
     const { env, target, mode } = resolved;
-    const daemonPath = env.daemonPath ?? "/opt/pi-gangway/pi-env";
+    const daemonPath = env.daemonPath ?? "/opt/pi-foreman/pi-env";
     const userArgs = env.containerUser ? ["-u", String(env.containerUser)] : [];
     let connection;
 
@@ -327,7 +327,7 @@ export class EnvManager {
     }
 
     if (mode === "local-docker") {
-      const dest = env.daemonPath ?? "/opt/pi-gangway/pi-env";
+      const dest = env.daemonPath ?? "/opt/pi-foreman/pi-env";
       const infoOut = await this.#execLocal(
         "docker",
         ["exec", env.container, "sh", "-c", "uname -s && uname -m"],
@@ -368,7 +368,7 @@ export class EnvManager {
     }
 
     // ssh-docker：异步 scp → 宿主机 sha256 → docker cp → 容器内 sha256 → 原子 mv
-    const dest = env.daemonPath ?? "/opt/pi-gangway/pi-env";
+    const dest = env.daemonPath ?? "/opt/pi-foreman/pi-env";
     const staged = `${dest}.${sha256.slice(0, 12)}.tmp`;
     const hostTmp = `/tmp/pi-env-${sha256.slice(0, 12)}-${process.pid}`;
     const sh = (cmd, ms = 60_000) => this.#sshExec(target, cmd, ms);
@@ -440,7 +440,7 @@ export class EnvManager {
             || logs.some((l) => /REMOTE HOST IDENTIFICATION HAS CHANGED/i.test(l))) {
             return {
               ok: false,
-              error: `主机 ${target.host} 的 SSH 密钥已变更，请确认主机安全后点击“重置密钥”或运行 gangway trust ${hostName} --reset`,
+              error: `主机 ${target.host} 的 SSH 密钥已变更，请确认主机安全后点击“重置密钥”或运行 foreman trust ${hostName} --reset`,
               ms: Date.now() - t0,
               mode,
             };
@@ -449,7 +449,7 @@ export class EnvManager {
           if (!trusted && /is not trusted yet|exited with code 255|Host key verification failed/i.test(rawMsg)) {
             return {
               ok: false,
-              error: `主机 ${target.host} 尚未信任 host key，请点击“信任密钥”或运行: gangway trust ${hostName}`,
+              error: `主机 ${target.host} 尚未信任 host key，请点击“信任密钥”或运行: foreman trust ${hostName}`,
               ms: Date.now() - t0,
               mode,
             };

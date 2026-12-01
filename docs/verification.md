@@ -65,7 +65,7 @@
 | CLI 用 `entries({},30)` 找「最后一条回复」 | 拿到旧消息 | 改用 `settled.answerEntryId` 精确读取 |
 | `serve` 的 webRoot 指向 `web/` 而非 `web/dist/` | 静态 404 | 改路径 |
 | `react-markdown` 幻影依赖 | 依赖审计 | 显式声明 `^10.1.0` |
-| envs 探测超时 6s < 冷启动 7.3s | `gangway envs` 误报 aborted | 提到 20s |
+| envs 探测超时 6s < 冷启动 7.3s | `foreman envs` 误报 aborted | 提到 20s |
 
 ## 6. 尚未验证（诚实清单）
 

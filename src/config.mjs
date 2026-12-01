@@ -2,7 +2,7 @@
  * 配置与路径解析（v2：Host → Environment 两层模型 + 自动迁移 v1）。
  *
  * 原则：
- *   - 唯一和机器绑定的值是 homedir()，且可用 PI_GANGWAY_DATA_DIR 覆盖
+ *   - 唯一和机器绑定的值是 homedir()，且可用 PI_FOREMAN_DATA_DIR 覆盖
  *   - 能派生的绝不写进配置文件：knownHostsFile / hostKeyAlias / envId / daemon 路径
  *   - 配置文件里不存任何凭据（凭据走 ~/.pi/agent/auth.json）
  *   - 所有本地路径必须是【绝对路径】：pi-env 不做 ~ 展开
@@ -11,13 +11,13 @@ import { homedir } from "node:os";
 import { basename, dirname, join, isAbsolute, resolve } from "node:path";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 
-export const ENV_VAR_DATA_DIR = "PI_GANGWAY_DATA_DIR";
+export const ENV_VAR_DATA_DIR = "PI_FOREMAN_DATA_DIR";
 export const ENV_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
 /** 应用数据目录。POSIX 下应设 0700。 */
 export function dataDir() {
   const override = process.env[ENV_VAR_DATA_DIR];
-  const dir = override ? resolve(override) : join(homedir(), ".pi", "pi-gangway");
+  const dir = override ? resolve(override) : join(homedir(), ".pi", "pi-foreman");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   return dir;
 }
@@ -42,7 +42,7 @@ export function deriveHost(hostName, dir = dataDir()) {
   return {
     name: hostName,
     knownHostsFile: p.knownHosts,
-    hostKeyAlias: `pi-gangway-host-${hostName}`,
+    hostKeyAlias: `pi-foreman-host-${hostName}`,
     identityFile: join(p.keysDir, hostName),
   };
 }
@@ -178,7 +178,7 @@ export function isHostTrusted(target) {
 }
 
 /**
- * 将 v1 按环境保存的 known_hosts 条目（pi-gangway-<env>）迁移并补充为 v2 按主机别名保存的条目（pi-gangway-host-<host>）。
+ * 将 v1 按环境保存的 known_hosts 条目（pi-foreman-<env>）迁移并补充为 v2 按主机别名保存的条目（pi-foreman-host-<host>）。
  * 只做增量克隆，不删除原有条目。
  */
 export function migrateKnownHostsForV2(cfg, dir = dataDir()) {
@@ -200,9 +200,9 @@ export function migrateKnownHostsForV2(cfg, dir = dataDir()) {
     const alreadyTrusted = rawLines.some((l) => firstTokenHosts(l).includes(targetAlias));
     if (alreadyTrusted) continue;
 
-    const legacyAliases = new Set([`pi-gangway-${hostName}`]);
+    const legacyAliases = new Set([`pi-foreman-${hostName}`]);
     for (const [envName, e] of Object.entries(cfg?.environments ?? {})) {
-      if (e?.host === hostName) legacyAliases.add(`pi-gangway-${envName}`);
+      if (e?.host === hostName) legacyAliases.add(`pi-foreman-${envName}`);
     }
 
     for (const line of rawLines) {

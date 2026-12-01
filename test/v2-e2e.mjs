@@ -30,9 +30,9 @@ writeFileSync(
 );
 writeFileSync(join(localSkillsDir, "local-helper", "scripts", "run.sh"), "#!/bin/sh\necho ok\n", "utf8");
 
-process.env.PI_GANGWAY_DATA_DIR = dir;
+process.env.PI_FOREMAN_DATA_DIR = dir;
 process.env.PI_CODING_AGENT_DIR = join(dir, "pi-agent");
-process.env.PI_GANGWAY_SKILLS_DIR = localSkillsDir;
+process.env.PI_FOREMAN_SKILLS_DIR = localSkillsDir;
 
 const { bootstrap } = await import("../src/bootstrap.mjs");
 await bootstrap();

@@ -170,9 +170,9 @@ interface AppStore {
 
 const Ctx = createContext<AppStore | null>(null);
 
-const ACTIVE_KEY = "pi-gangway:active-conv";
-const DOCK_KEY = "pi-gangway:dock";
-const DOCK_OPEN_KEY = "pi-gangway:dock-open";
+const ACTIVE_KEY = "pi-foreman:active-conv";
+const DOCK_KEY = "pi-foreman:dock";
+const DOCK_OPEN_KEY = "pi-foreman:dock-open";
 
 function load<T>(key: string, fallback: T): T {
   try {

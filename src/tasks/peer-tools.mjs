@@ -2,7 +2,7 @@
  * Agent 自主跨环境协作原语（基于 pi-durable 的 section + defineTool + ToolPark）。
  *
  * 包含：
- *   1. section("gangway-topology") —— 动态注入已配置环境清单，Agent 天然知晓宿主机与容器同伴。
+ *   1. section("foreman-topology") —— 动态注入已配置环境清单，Agent 天然知晓宿主机与容器同伴。
  *   2. list_envs 工具 —— 随时查询最新环境与会话 ID。
  *   3. ask_peer 工具（parked tool）—— Agent 自主向另一个环境（可精确到某个会话）提问并挂起等待答案：
  *        - maxDepth（默认 2）与 visited 环路检测，彻底杜绝 A→B→A 死锁；
@@ -17,7 +17,7 @@ import { AsksDoc, upsertAskRecord } from "../docs.mjs";
 import { entryToText, projectSubmission, signalValue, truncate } from "../projection.mjs";
 
 export function createPeerToolsExtension({ cfg, getHarness, getIndex, getModels }) {
-  const topologySection = section("gangway-topology", async (input) => {
+  const topologySection = section("foreman-topology", async (input) => {
     const envs = cfg.environments ?? {};
     const names = Object.keys(envs);
     if (names.length === 0) return undefined;
@@ -25,7 +25,7 @@ export function createPeerToolsExtension({ cfg, getHarness, getIndex, getModels 
     const index = getIndex?.();
     const myEnv = index?.get(Number(input.conversationId))?.env;
     const lines = [
-      "You are running inside pi-gangway, a multi-environment coding console.",
+      "You are running inside pi-foreman, a multi-environment coding console.",
       myEnv ? `Your current environment name is "${myEnv}".` : "",
       "Available environments you can collaborate with via `ask_peer` (when enabled).",
       "Pass targetConversationId to address one specific session (e.g. when the user writes @name); otherwise the newest session of that environment answers.",
@@ -189,7 +189,7 @@ export function createPeerToolsExtension({ cfg, getHarness, getIndex, getModels 
         await handle.admit(tx, {
           type: "input",
           content: `[来自环境 ${fromEnv} 的 Agent 提问]\n\n${args.question}`,
-          requestId: `gangway.ask_peer_tool:${api.taskId}`,
+          requestId: `foreman.ask_peer_tool:${api.taskId}`,
           notify: { taskId: api.taskId, key: "answered" },
         });
         const doc = await tx.doc(AsksDoc);
@@ -220,7 +220,7 @@ export function createPeerToolsExtension({ cfg, getHarness, getIndex, getModels 
   });
 
   return defineExtension({
-    name: "gangway-peer-tools",
+    name: "foreman-peer-tools",
     sections: [topologySection],
     tools: [listEnvsTool, askPeerTool],
   });
