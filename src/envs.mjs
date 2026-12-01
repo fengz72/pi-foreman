@@ -61,6 +61,14 @@ export function shQuote(s) {
   return `'${String(s).replace(/'/g, `'\\''`)}'`;
 }
 
+/** `docker ps --format '{{.Names}}\t{{.ID}}\t{{.Status}}'` → [{ name, id, status }] */
+function parseDockerPs(out) {
+  return out.split("\n")
+    .map((l) => l.trim().split("\t"))
+    .filter((c) => c.length >= 2 && c[0])
+    .map((c) => ({ name: c[0], id: c[1], status: c[2] ?? "" }));
+}
+
 export class EnvManager {
   #cfg;
   #dir;
@@ -145,6 +153,19 @@ export class EnvManager {
     const { target, hostName } = sshTargetFor(hostOrEnvName, this.#cfg, this.#dir);
     await forgetHostKey(target);
     this.#evictHost(hostName ?? hostOrEnvName);
+  }
+
+  /** 列出主机上的 Docker 容器（名称 / ID / 状态），供"添加环境"时校验容器名 */
+  async listContainers(hostOrEnvName, { timeoutMs = 20_000 } = {}) {
+    const format = "{{.Names}}\t{{.ID}}\t{{.Status}}";
+    const out = hostOrEnvName === "local"
+      ? await this.#execLocal("docker", ["ps", "--format", format], timeoutMs)
+      : await this.#sshExec(
+          sshTargetFor(hostOrEnvName, this.#cfg, this.#dir).target,
+          `docker ps --format '${format}'`,
+          timeoutMs,
+        );
+    return parseDockerPs(out);
   }
 
   // ── 连接管理 ────────────────────────────────────────────────────────────────

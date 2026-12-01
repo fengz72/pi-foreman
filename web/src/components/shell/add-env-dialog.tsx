@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRightIcon, ContainerIcon, Laptop2Icon, ServerIcon, TerminalIcon } from "lucide-react";
+import { CheckCircle2Icon, ChevronRightIcon, CircleAlertIcon, InfoIcon, Laptop2Icon, LoaderIcon, ServerIcon, TerminalIcon } from "lucide-react";
 import { api } from "@/api/client";
 import type { EnvKind, EnvironmentConfig, HostConfig, SshConfigHost } from "@/api/types";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { FieldHint, FieldLabel, Select, TextInput } from "@/components/ui/field";
+import { FieldLabel, Select, TextInput } from "@/components/ui/field";
 import { cn } from "@/lib/utils";
 import { useApp } from "@/state/app-store";
 
@@ -19,11 +19,12 @@ function sanitizeId(raw: string): string {
 }
 
 const SHAPES: { kind: EnvKind; title: string; subtitle: string; icon: typeof Laptop2Icon }[] = [
-  { kind: "local-host", title: "本机宿主机", subtitle: "直接运行本地 Agent", icon: Laptop2Icon },
-  { kind: "local-docker", title: "本机 Docker", subtitle: "进入本地容器", icon: ContainerIcon },
-  { kind: "ssh-host", title: "远端 SSH 主机", subtitle: "SSH 免手动信任直连", icon: ServerIcon },
-  { kind: "ssh-docker", title: "远端 Docker", subtitle: "通过 SSH 进入远端容器", icon: TerminalIcon },
+  { kind: "local-host", title: "本机", subtitle: "直接在这台机器上运行 agent", icon: Laptop2Icon },
+  { kind: "ssh-host", title: "远端主机", subtitle: "通过 SSH 连接，agent 的工具在那台机器上执行", icon: ServerIcon },
+  { kind: "ssh-docker", title: "远端容器", subtitle: "SSH 到主机后进入 Docker 容器执行", icon: TerminalIcon },
 ];
+
+const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
 function parseShellEnvText(raw: string, noSystemGit: boolean): Record<string, string> | undefined {
   const out: Record<string, string> = {};
@@ -82,7 +83,34 @@ export function AddEnvDialog() {
   const [error, setError] = useState<string | null>(null);
   const wasOpenRef = useRef(false);
 
+  // 容器名校验：失焦时真的去主机上 docker ps 看一眼
+  const [containerCheck, setContainerCheck] = useState<{ state: "checking" | "ok" | "missing" | "error"; detail?: string } | null>(null);
+  const probeContainer = async () => {
+    const name = container.trim();
+    if (!isDocker || !name) { setContainerCheck(null); return; }
+    // 只对已保存的主机探测；sshconfig 别名 / 手动填写的主机要等保存后才能连
+    if (hostChoice === "__new__" || hostChoice.startsWith(SSH_CFG_PREFIX) || hostChoice === "local") {
+      setContainerCheck(null);
+      return;
+    }
+    setContainerCheck({ state: "checking" });
+    try {
+      const res = await api.listContainers(hostChoice);
+      const hit = res.containers.find((c) => c.name === name || c.id === name || c.id.startsWith(name));
+      setContainerCheck(hit
+        ? { state: "ok", detail: `${hit.name} · ${hit.status}` }
+        : { state: "missing", detail: res.containers.map((c) => c.name).slice(0, 6).join(" / ") });
+    } catch (e) {
+      setContainerCheck({ state: "error", detail: e instanceof Error ? e.message : String(e) });
+    }
+  };
+  useEffect(() => { setContainerCheck(null); }, [container, hostChoice, shape]);
+
   const sshHosts = useMemo(() => hostRows.filter((h) => h.type === "ssh"), [hostRows]);
+  const isSsh = shape === "ssh-host" || shape === "ssh-docker";
+  const isDocker = shape === "ssh-docker";
+  const nameValid = NAME_RE.test(name.trim());
+  const canSubmit = nameValid && (!isDocker || Boolean(container.trim())) && (isSsh ? Boolean(hostChoice) : true);
 
   const selectedSshConfigHost = useMemo(() => {
     if (!hostChoice.startsWith(SSH_CFG_PREFIX)) return null;
@@ -155,14 +183,14 @@ export function AddEnvDialog() {
       ? hostRows.find((h) => h.name === addEnvInitialHost)
       : undefined;
     if (initHost?.type === "local") {
-      setShape("local-docker");
+      setShape("local-host");
       setHostChoice("local");
     } else if (initHost?.type === "ssh") {
       setShape("ssh-docker");
       setHostChoice(initHost.name);
     } else {
-      setShape("ssh-host");
-      setHostChoice(sshHosts[0]?.name ?? "__new__");
+      setShape("local-host");
+      setHostChoice("local");
     }
     setName("");
     setNewHostName("");
@@ -250,8 +278,6 @@ export function AddEnvDialog() {
     setStatusMsg("正在保存配置…");
     try {
       const trimmedName = name.trim();
-      const isSsh = shape === "ssh-host" || shape === "ssh-docker";
-      const isDocker = shape === "local-docker" || shape === "ssh-docker";
 
       const hostName = isSsh ? await ensureSshHost(trimmedName) : "local";
 
@@ -298,8 +324,6 @@ export function AddEnvDialog() {
     }
   };
 
-  const isSsh = shape === "ssh-host" || shape === "ssh-docker";
-  const isDocker = shape === "local-docker" || shape === "ssh-docker";
   const resolvedSshSelectValue =
     isSsh &&
     (hostChoice === "__new__" ||
@@ -310,7 +334,7 @@ export function AddEnvDialog() {
 
   const selectShape = (nextShape: EnvKind) => {
     setShape(nextShape);
-    if (nextShape === "local-host" || nextShape === "local-docker") {
+    if (nextShape === "local-host") {
       setHostChoice("local");
       return;
     }
@@ -345,94 +369,90 @@ export function AddEnvDialog() {
 
   return (
     <Dialog open={addEnvOpen} onOpenChange={(o) => !o && setAddEnvOpen(false)}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>{isEdit ? `编辑环境：${editEnvTarget?.name}` : "添加执行环境"}</DialogTitle>
-          <DialogDescription>
-            {isEdit
-              ? "修改环境配置后将自动重新探测连通性"
-              : "填写基本信息后即自动信任 SSH 主机（首次连接）并建立探测连接"}
-          </DialogDescription>
+      <DialogContent className="flex max-h-[88vh] w-[560px] max-w-[calc(100vw-2rem)] flex-col gap-0 p-0 sm:max-w-[560px]">
+        <DialogHeader className="border-line border-b px-5 py-3 text-left">
+          <DialogTitle className="text-[15px] font-semibold">
+            {isEdit ? `编辑环境 · ${editEnvTarget?.name}` : "添加环境"}
+          </DialogTitle>
         </DialogHeader>
 
-        {!localOnly && (
-          <div className="border-warn/40 bg-warn/10 text-warn rounded-lg border px-3 py-2 text-xs">
-            当前服务不是以本机回环地址启动，写配置可能会被安全策略拒绝。
-          </div>
-        )}
-
         {error && (
-          <div className="border-bad/35 bg-bad/10 text-bad rounded-lg border px-3 py-2 text-xs break-all">
-            {error}
+          <div className="border-bad/35 bg-bad/10 text-bad mx-5 mt-3 flex items-start gap-1.5 rounded-md border px-2.5 py-2 text-xs break-words">
+            <CircleAlertIcon className="mt-px size-3.5 shrink-0" />
+            <span className="min-w-0">{error}</span>
+          </div>
+        )}
+        {!localOnly && (
+          <div className="border-warn/40 bg-warn/10 text-warn mx-5 mt-3 rounded-md border px-2.5 py-2 text-xs">
+            服务不是以本机回环地址启动，写配置可能被安全策略拒绝。
           </div>
         )}
 
-        <form onSubmit={saveForm} className="space-y-3">
-          {!isEdit && (
-            <div>
-              <FieldLabel>环境形态</FieldLabel>
-              <div className="grid grid-cols-2 gap-2">
-                {SHAPES.map((s) => {
-                  const Icon = s.icon;
-                  const active = shape === s.kind;
-                  return (
-                    <button
-                      type="button"
-                      key={s.kind}
-                      onClick={() => selectShape(s.kind)}
-                      className={cn(
-                        "flex items-start gap-2 rounded-lg border p-2 text-left transition-colors",
-                        active
-                          ? "border-brand bg-brand/10 text-foreground"
-                          : "border-line bg-surface-2/40 text-muted-foreground hover:border-line-strong",
-                      )}
-                    >
-                      <Icon className={cn("mt-0.5 h-4 w-4 shrink-0", active ? "text-brand" : "text-muted-foreground")} />
-                      <div className="min-w-0">
-                        <div className="text-xs font-medium">{s.title}</div>
-                        <div className="text-[10.5px] opacity-75">{s.subtitle}</div>
-                      </div>
-                    </button>
-                  );
-                })}
+        <form onSubmit={saveForm} className="flex min-h-0 flex-1 flex-col">
+          <div className="pg-scroll-y min-h-0 flex-1 space-y-4 px-5 py-4">
+            {!isEdit && (
+              <div>
+                <div className="border-line-strong grid grid-cols-3 overflow-hidden rounded-lg border">
+                  {SHAPES.map((sh) => {
+                    const Icon = sh.icon;
+                    const active = shape === sh.kind;
+                    return (
+                      <button
+                        type="button"
+                        key={sh.kind}
+                        onClick={() => selectShape(sh.kind)}
+                        aria-pressed={active}
+                        className={cn(
+                          "flex h-9 items-center justify-center gap-1.5 text-[12px] transition-colors",
+                          active ? "bg-surface-3 text-foreground" : "text-muted-foreground hover:bg-surface-2 hover:text-foreground",
+                        )}
+                      >
+                        <Icon className="size-3.5" />
+                        {sh.title}
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-muted-foreground mt-1.5 text-[12px]">{SHAPES.find((sh) => sh.kind === shape)?.subtitle}</p>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <FieldLabel className="mb-1">环境代号</FieldLabel>
+                <TextInput
+                  value={name}
+                  onChange={(e) => setName(e.target.value.toLowerCase())}
+                  onBlur={() => setName((n) => sanitizeId(n))}
+                  placeholder="api-box"
+                  disabled={isEdit}
+                  autoFocus={!isEdit}
+                  aria-invalid={name.length > 0 && !nameValid}
+                />
+                {name.length > 0 && !nameValid && (
+                  <p className="text-bad mt-1 text-[11px]">仅限小写字母、数字、- 和 _，以字母或数字开头，最多 32 位</p>
+                )}
+              </div>
+              <div>
+                <FieldLabel className="mb-1">工作目录 <span className="text-muted-foreground/60 font-normal">选填</span></FieldLabel>
+                <TextInput value={cwd} onChange={(e) => setCwd(e.target.value)} placeholder="/workspace/app" className="pg-num font-mono" />
               </div>
             </div>
-          )}
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <FieldLabel>环境代号（小写字母/数字/-/_）</FieldLabel>
-              <TextInput
-                value={name}
-                onChange={(e) => setName(e.target.value.toLowerCase())}
-                placeholder="例如 api-box / build-ctr"
-                required
-                disabled={isEdit}
-                pattern="^[a-z0-9][a-z0-9_-]{0,31}$"
-                title="仅限小写字母、数字、-、_，最多 32 位"
-              />
-            </div>
-            <div>
-              <FieldLabel>默认工作目录</FieldLabel>
-              <TextInput
-                value={cwd}
-                onChange={(e) => setCwd(e.target.value)}
-                placeholder="/workspace/app（选填）"
-              />
-            </div>
-          </div>
-
-          {isSsh && (
-            <div className="border-line bg-surface/50 space-y-2 rounded-lg border p-3">
-              <div className="flex items-center justify-between gap-2">
-                <FieldLabel className="mb-0">所属 SSH 主机</FieldLabel>
+            {isSsh && (
+              <div className="space-y-2">
+                <FieldLabel className="mb-1 flex items-center gap-1">
+                  SSH 主机
+                  <span title="首次连接时会扫描并确认主机指纹，然后自动探测连通性" className="text-muted-foreground/60 inline-flex">
+                    <InfoIcon className="size-3" />
+                  </span>
+                </FieldLabel>
                 <Select
                   value={resolvedSshSelectValue}
                   onChange={(e) => handleHostChoiceChange(e.target.value)}
-                  className="w-60"
                 >
                   {sshHosts.length > 0 && (
-                    <optgroup label="已保存的 SSH 主机">
+                    <optgroup label="已保存的主机">
                       {sshHosts.map((h) => (
                         <option key={h.name} value={h.name}>{h.label} ({h.name})</option>
                       ))}
@@ -450,171 +470,138 @@ export function AddEnvDialog() {
                       })}
                     </optgroup>
                   )}
-                  <option value="__new__">+ 手动新建 SSH 主机…</option>
+                  <option value="__new__">其他主机…</option>
                 </Select>
-              </div>
 
-              {selectedSshConfigHost && (
-                <div className="border-line bg-surface-2/60 space-y-1 rounded-md border px-2.5 py-2 text-[11px]">
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[11.5px]">
-                    <span className="text-foreground font-medium">Host {selectedSshConfigHost.alias}</span>
-                    {selectedSshConfigHost.hostName && (
-                      <span className="text-muted-foreground">
-                        {selectedSshConfigHost.user ? `${selectedSshConfigHost.user}@` : ""}
-                        {selectedSshConfigHost.hostName}
-                        {selectedSshConfigHost.port ? `:${selectedSshConfigHost.port}` : ""}
-                      </span>
-                    )}
-                    {selectedSshConfigHost.proxyJump && (
-                      <span className="text-muted-foreground">ProxyJump {selectedSshConfigHost.proxyJump}</span>
-                    )}
-                  </div>
-                  <div className="text-muted-foreground">
-                    直接复用 ~/.ssh/config 配置（连接参数、私钥与跳板机均由 ssh 自动解析）
-                  </div>
-                </div>
-              )}
+                {selectedSshConfigHost && (
+                  <p className="text-muted-foreground pg-num truncate text-[11px]" title="连接参数、私钥与跳板机由 ssh 自动解析">
+                    {selectedSshConfigHost.user ? `${selectedSshConfigHost.user}@` : ""}{selectedSshConfigHost.hostName ?? selectedSshConfigHost.alias}
+                    {selectedSshConfigHost.port ? `:${selectedSshConfigHost.port}` : ""}
+                    {selectedSshConfigHost.proxyJump ? ` · ProxyJump ${selectedSshConfigHost.proxyJump}` : ""}
+                  </p>
+                )}
 
-              {resolvedSshSelectValue === "__new__" && (
-                <div className="space-y-2 pt-1">
+                {resolvedSshSelectValue === "__new__" && (
                   <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <FieldLabel>主机别名（选填）</FieldLabel>
-                      <TextInput
-                        value={newHostName}
-                        onChange={(e) => setNewHostName(e.target.value)}
-                        placeholder="留空则用环境代号"
-                      />
-                    </div>
-                    <div>
-                      <FieldLabel>Host / IP / SSH Alias</FieldLabel>
+                    <div className="col-span-2">
                       <TextInput
                         value={sshHost}
                         onChange={(e) => setSshHost(e.target.value)}
-                        placeholder="10.0.1.25 或 ~/.ssh/config 别名"
+                        placeholder="主机地址 / IP / ssh 别名"
+                        aria-label="主机地址"
                         required
                       />
                     </div>
-                    <div>
-                      <FieldLabel>用户名</FieldLabel>
-                      <TextInput value={sshUser} onChange={(e) => setSshUser(e.target.value)} placeholder="ubuntu" />
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <FieldLabel>端口</FieldLabel>
-                        <TextInput value={sshPort} onChange={(e) => setSshPort(e.target.value)} placeholder="22" />
-                      </div>
-                      <div>
-                        <FieldLabel>私钥</FieldLabel>
-                        <TextInput value={identityFile} onChange={(e) => setIdentityFile(e.target.value)} placeholder="~/.ssh/id_ed25519" />
-                      </div>
-                    </div>
-                  </div>
-                  <FieldHint>可填 IP、域名或 ~/.ssh/config 中的 Host 别名（留空用户名/私钥则沿用 SSH config）</FieldHint>
-                </div>
-              )}
-            </div>
-          )}
-
-          {isDocker && (
-            <div className="border-line bg-surface/50 space-y-2 rounded-lg border p-3">
-              <div>
-                <FieldLabel>Docker 容器名称或 ID</FieldLabel>
-                <TextInput
-                  value={container}
-                  onChange={(e) => setContainer(e.target.value)}
-                  placeholder="my-dev-container"
-                  required
-                />
-              </div>
-            </div>
-          )}
-
-          {/* 折叠的高级选项 */}
-          <details className="group border-line rounded-lg border px-3 py-2 text-xs">
-            <summary className="text-muted-foreground hover:text-foreground flex cursor-pointer list-none items-center gap-1.5 font-medium select-none">
-              <ChevronRightIcon className="size-3.5 transition-transform group-open:rotate-90" />
-              高级选项（选填）
-            </summary>
-            <div className="mt-3 space-y-3">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <FieldLabel>共享目录组 fsGroup</FieldLabel>
-                  <TextInput
-                    value={fsGroup}
-                    onChange={(e) => setFsGroup(e.target.value)}
-                    placeholder="如 local-repo（同组共享写锁）"
-                  />
-                </div>
-                <div>
-                  <FieldLabel>环境职责说明</FieldLabel>
-                  <TextInput
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    placeholder="供 Agent ask_peer 参考"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <FieldLabel>守护路径 daemonPath</FieldLabel>
-                  <TextInput
-                    value={daemonPath}
-                    onChange={(e) => setDaemonPath(e.target.value)}
-                    placeholder={isDocker ? "/opt/pi-gangway/pi-env" : "留空自动探测"}
-                  />
-                </div>
-                <div>
-                  <FieldLabel>附加 PATH binDir</FieldLabel>
-                  <TextInput
-                    value={binDir}
-                    onChange={(e) => setBinDir(e.target.value)}
-                    placeholder="/usr/local/bin"
-                  />
-                </div>
-              </div>
-
-              {isDocker && (
-                <div>
-                  <FieldLabel>容器内运行用户</FieldLabel>
-                  <TextInput
-                    value={containerUser}
-                    onChange={(e) => setContainerUser(e.target.value)}
-                    placeholder="例如 root 或 node"
-                  />
-                </div>
-              )}
-
-              <div>
-                <div className="mb-1 flex items-center justify-between">
-                  <FieldLabel className="mb-0">环境注入 shellEnv（每行 KEY=VALUE）</FieldLabel>
-                  <label className="text-muted-foreground flex cursor-pointer items-center gap-1.5 text-[11px]">
-                    <input
-                      type="checkbox"
-                      checked={noSystemGit}
-                      onChange={(e) => setNoSystemGit(e.target.checked)}
+                    <TextInput value={sshUser} onChange={(e) => setSshUser(e.target.value)} placeholder="用户名（选填）" aria-label="用户名" />
+                    <TextInput value={sshPort} onChange={(e) => setSshPort(e.target.value)} placeholder="端口（默认 22）" aria-label="端口" />
+                    <TextInput
+                      value={newHostName}
+                      onChange={(e) => setNewHostName(e.target.value)}
+                      placeholder="主机别名（选填，留空用环境代号）"
+                      aria-label="主机别名"
+                      className="col-span-2"
                     />
-                    忽略系统 Git 配置
-                  </label>
-                </div>
-                <textarea
-                  value={shellEnvText}
-                  onChange={(e) => setShellEnvText(e.target.value)}
-                  rows={2}
-                  placeholder="NODE_ENV=development"
-                  className="border-input text-foreground focus-visible:border-ring focus-visible:ring-ring/35 w-full rounded-md border bg-transparent px-2.5 py-1.5 font-mono text-xs outline-none focus-visible:ring-2 dark:bg-input/25"
-                />
+                  </div>
+                )}
               </div>
-            </div>
-          </details>
+            )}
 
-          {statusMsg && <FieldHint className="text-brand">{statusMsg}</FieldHint>}
+            {isDocker && (
+              <div>
+                <FieldLabel className="mb-1">容器</FieldLabel>
+                <div className="relative">
+                  <TextInput
+                    value={container}
+                    onChange={(e) => setContainer(e.target.value)}
+                    onBlur={() => void probeContainer()}
+                    placeholder="my-dev-container"
+                    className="pg-num pr-8 font-mono"
+                    aria-invalid={containerCheck?.state === "missing"}
+                  />
+                  <span className="absolute top-1/2 right-2.5 -translate-y-1/2">
+                    {containerCheck?.state === "checking" && <LoaderIcon className="text-muted-foreground size-3.5 animate-spin" />}
+                    {containerCheck?.state === "ok" && <CheckCircle2Icon className="text-ok size-3.5" />}
+                    {containerCheck?.state === "missing" && <CircleAlertIcon className="text-bad size-3.5" />}
+                  </span>
+                </div>
+                {containerCheck && containerCheck.state !== "checking" && (
+                  <p
+                    className={cn("mt-1 text-[11px]", containerCheck.state === "ok" ? "text-ok" : containerCheck.state === "missing" ? "text-bad" : "text-muted-foreground")}
+                    title={containerCheck.detail}
+                  >
+                    {containerCheck.state === "ok" && `已找到 · ${containerCheck.detail}`}
+                    {containerCheck.state === "missing" && `主机上没有这个容器${containerCheck.detail ? `，现有：${containerCheck.detail}` : ""}`}
+                    {containerCheck.state === "error" && `无法列出容器：${containerCheck.detail}`}
+                  </p>
+                )}
+              </div>
+            )}
 
-          <div className="flex justify-end gap-2 pt-1">
-            <Button type="button" variant="ghost" onClick={() => setAddEnvOpen(false)}>取消</Button>
-            <Button type="submit" variant="default" disabled={saving || !name.trim()}>
-              {saving ? "处理中…" : isEdit ? "保存并探测" : "保存并连接"}
+            <details className="group border-line rounded-lg border px-3 py-2">
+              <summary className="text-muted-foreground hover:text-foreground flex cursor-pointer list-none items-center gap-1.5 text-[12px] font-medium select-none">
+                <ChevronRightIcon className="size-3.5 transition-transform group-open:rotate-90" />
+                高级选项
+              </summary>
+              <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-3">
+                {isDocker && (
+                  <div>
+                    <FieldLabel className="mb-1">容器内运行用户</FieldLabel>
+                    <TextInput value={containerUser} onChange={(e) => setContainerUser(e.target.value)} placeholder="root" />
+                  </div>
+                )}
+                <div>
+                  <FieldLabel className="mb-1">环境说明</FieldLabel>
+                  <TextInput value={description} onChange={(e) => setDescription(e.target.value)} placeholder="供 ask_peer 参考" />
+                </div>
+                <div>
+                  <FieldLabel className="mb-1">共享目录组</FieldLabel>
+                  <TextInput value={fsGroup} onChange={(e) => setFsGroup(e.target.value)} placeholder="同组环境共享写锁" />
+                </div>
+                <div>
+                  <FieldLabel className="mb-1">守护进程路径</FieldLabel>
+                  <TextInput value={daemonPath} onChange={(e) => setDaemonPath(e.target.value)} placeholder={isDocker ? "/opt/pi-gangway/pi-env" : "自动探测"} className="pg-num font-mono" />
+                </div>
+                <div>
+                  <FieldLabel className="mb-1">附加 PATH</FieldLabel>
+                  <TextInput value={binDir} onChange={(e) => setBinDir(e.target.value)} placeholder="/usr/local/bin" className="pg-num font-mono" />
+                </div>
+                {isSsh && resolvedSshSelectValue === "__new__" && (
+                  <div>
+                    <FieldLabel className="mb-1">私钥</FieldLabel>
+                    <TextInput value={identityFile} onChange={(e) => setIdentityFile(e.target.value)} placeholder="~/.ssh/id_ed25519" className="pg-num font-mono" />
+                  </div>
+                )}
+                <div className="col-span-2">
+                  <div className="mb-1 flex items-center justify-between">
+                    <FieldLabel className="mb-0">环境变量 <span className="text-muted-foreground/60 font-normal">每行 KEY=VALUE</span></FieldLabel>
+                    <label className="text-muted-foreground flex cursor-pointer items-center gap-1.5 text-[11px]">
+                      <input type="checkbox" checked={noSystemGit} onChange={(e) => setNoSystemGit(e.target.checked)} />
+                      忽略系统 Git 配置
+                    </label>
+                  </div>
+                  <textarea
+                    value={shellEnvText}
+                    onChange={(e) => setShellEnvText(e.target.value)}
+                    rows={2}
+                    placeholder="NODE_ENV=development"
+                    className="border-input text-foreground focus-visible:border-ring focus-visible:ring-ring/35 w-full rounded-md border bg-transparent px-2.5 py-1.5 font-mono text-xs outline-none focus-visible:ring-2 dark:bg-input/25"
+                  />
+                </div>
+              </div>
+            </details>
+          </div>
+
+          <div className="border-line flex h-13 shrink-0 items-center gap-3 border-t px-5">
+            {statusMsg && (
+              <span className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-[11px]">
+                <LoaderIcon className="size-3 animate-spin" />
+                <span className="truncate">{statusMsg}</span>
+              </span>
+            )}
+            <span className="flex-1" />
+            <Button type="button" variant="ghost" size="sm" onClick={() => setAddEnvOpen(false)} disabled={saving}>取消</Button>
+            <Button type="submit" size="sm" disabled={saving || !canSubmit}>
+              {saving ? "处理中…" : isEdit ? "保存" : "创建环境"}
             </Button>
           </div>
         </form>

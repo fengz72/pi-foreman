@@ -104,6 +104,8 @@ export const api = {
     request<ExecView>("POST", `/api/conversations/${conversationId}/exec`, { command, ...opts }),
 
   // ── 主机与容器发现 ──
+  listContainers: (host: string) =>
+    request<{ containers: { name: string; id: string; status: string }[] }>("GET", `/api/hosts/${encodeURIComponent(host)}/containers`, undefined, { timeoutMs: 30_000 }),
   sshConfigHosts: () =>
     request<{ ok: boolean; configFile: string; hosts: SshConfigHost[] }>("GET", "/api/ssh/config-hosts"),
   hosts: () => request<{ hosts: HostRowView[]; localOnly: boolean }>("GET", "/api/hosts"),

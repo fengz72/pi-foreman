@@ -1110,6 +1110,19 @@ export async function startServer(deps) {
         return json(res, 200, { ok: true, path: target, sha256, size: writeBuf.byteLength });
       }
 
+      // ---- 主机上的容器列表（添加环境时校验容器名；只读，限本机） ----
+      const containersMatch = path.match(/^\/api\/hosts\/([^/]+)\/containers$/);
+      if (containersMatch && req.method === "GET") {
+        const hostName = decodeURIComponent(containersMatch[1]);
+        if (hostName !== "local" && !cfg.hosts?.[hostName]) return json(res, 404, { error: `未知主机: ${hostName}` });
+        try {
+          const containers = await envs.listContainers(hostName);
+          return json(res, 200, { containers });
+        } catch (e) {
+          return json(res, 502, { error: String(e?.message ?? e) });
+        }
+      }
+
       // ---- git ----
       const gitMatch = path.match(/^\/api\/git\/([^/]+)\/(status|diff)$/);
       if (gitMatch && req.method === "GET") {
