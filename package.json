@@ -1,6 +1,6 @@
 {
   "name": "pi-foreman",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "license": "MIT",
   "type": "module",
   "description": "Local controller for pi-durable agents working across remote SSH environments",
@@ -36,8 +36,8 @@
     "node": ">=22.19.0"
   },
   "bin": {
-    "foreman": "./src/cli.mjs",
-    "pi-foreman": "./src/cli.mjs"
+    "foreman": "src/cli.mjs",
+    "pi-foreman": "src/cli.mjs"
   },
   "scripts": {
     "build:web": "npm --prefix web run build",
