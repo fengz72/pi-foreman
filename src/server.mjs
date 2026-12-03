@@ -15,6 +15,8 @@ import { WebSocketServer } from "ws";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { Hub } from "./hub.mjs";
 import { handleMcpHttpRequest } from "./mcp.mjs";
+import { AsksDoc } from "./docs.mjs";
+import { applyModeToolsInTx } from "./tasks/mode-tools.mjs";
 import {
   ENV_NAME_PATTERN, ENV_WRITABLE_FIELDS, HOST_WRITABLE_FIELDS, getEnvWorkspaces, isHostTrusted,
   listSshConfigHosts, loadConfig, normalizeWorkspaceCwd, removeEnvironment, removeHost, removeWorkspace,
@@ -26,7 +28,7 @@ import {
   invalidateWorkspaceCache, listLocalSkills, removeRemoteSkill,
 } from "./skills.mjs";
 import {
-  entryToText, projectConversationView, projectEntries, projectEnvStatus,
+  entryToText, projectAskRecord, projectConversationView, projectEntries, projectEnvStatus,
   projectExec, projectFileInfo, projectModel, projectSubmission,
   projectUsageState, truncate,
 } from "./projection.mjs";
@@ -244,6 +246,7 @@ export async function startServer(deps) {
       runtime: resolved?.runtime ?? (e.container ? "docker" : "host"),
       kind: resolved?.mode ?? (e.container ? "ssh-docker" : "ssh-host"),
       cwd: e.cwd ?? null,
+      readOnly: Boolean(e.readOnly),
       checkedAt: Date.now(),
       ...projectEnvStatus(name, probe),
     };
@@ -281,6 +284,28 @@ export async function startServer(deps) {
     const prev = envStatus.get(name);
     envStatus.set(name, { ...(prev ?? envRowFor(name, { ok: false })), ok: false, error: text, checkedAt: Date.now() });
     pushEnvs();
+  }
+
+  /**
+   * 释放会话独占的 git worktree（foreman_run(worktree: true) 创建）：best-effort，任何失败都不影响归档 / 删除。
+   * 先 `git worktree remove --force <path>`，再删掉对应分支 foreman/c<id>。
+   */
+  async function cleanupConversationWorktree(rec) {
+    const wtPath = rec?.worktreePath;
+    if (!wtPath || !rec.env || !cfg.environments?.[rec.env]) return;
+    const cwd = rec.worktreeRepoRoot ?? cfg.environments[rec.env]?.cwd ?? "/";
+    const run = async (argv) => {
+      const env = await envs.envAsync(rec.env, cwd);
+      await env.exec(argv, { cwd, timeout: 30 }, ctx);
+    };
+    try {
+      await withTimeout(run(["git", "worktree", "remove", "--force", wtPath]), 45_000, "清理 worktree");
+      if (rec.worktreeBranch) {
+        await withTimeout(run(["git", "branch", "-D", rec.worktreeBranch]), 15_000, "删除 worktree 分支").catch(() => {});
+      }
+    } catch {
+      // 非致命：目录可能已不存在、仓库已移动或环境离线
+    }
   }
 
   function withTimeout(promise, ms, what) {
@@ -325,6 +350,8 @@ export async function startServer(deps) {
         cwd: e.cwd ?? null,
         description: e.description ?? null,
         fsGroup: e.fsGroup ?? null,
+        readOnly: Boolean(e.readOnly),
+        inspectAllowPrefixes: Array.isArray(e.inspectAllowPrefixes) ? [...e.inspectAllowPrefixes] : [],
         workspaces: getEnvWorkspaces(cfg, name),
         ...(includeFields ? { config: e } : {}),
       };
@@ -426,6 +453,10 @@ export async function startServer(deps) {
             createdAt: c.createdAt,
             ...(c.named ? { named: true } : {}),
             ...(c.archived ? { archived: true } : {}),
+            ...(c.source ? { source: c.source } : {}),
+            ...(c.sourceThread ? { sourceThread: c.sourceThread } : {}),
+            ...(c.mode ? { mode: c.mode } : {}),
+            ...(c.worktreePath ? { worktreePath: c.worktreePath } : {}),
           })),
           envStatus: envSnapshot(),
           providers,
@@ -873,6 +904,8 @@ export async function startServer(deps) {
           thinkingLevel,
           title,
           named,
+          // readOnly 环境里创建的会话同样物理移除 write / edit
+          readOnly: Boolean(cfg.environments[envName]?.readOnly),
         });
         void probeEnv(envName);
         return json(res, 200, {
@@ -897,6 +930,12 @@ export async function startServer(deps) {
           }
         }
         if (typeof body.archived === "boolean") patch.archived = body.archived;
+        // 归档即释放会话独占的 worktree（best-effort），并清掉记录避免重复清理
+        if (body.archived === true && index.get(convId)?.worktreePath) {
+          await cleanupConversationWorktree(index.get(convId));
+          patch.worktreePath = null;
+          patch.worktreeBranch = null;
+        }
         const updated = await index.patch(convId, patch);
         if (!updated) return json(res, 404, { error: `会话 ${convId} 不存在` });
         return json(res, 200, { ok: true, conversationId: convId, ...updated });
@@ -905,9 +944,29 @@ export async function startServer(deps) {
         const convId = Number(convItemMatch[1]);
         const conv = await harness.conversation(convId, ctx);
         if (conv) await conv.abort(ctx).catch(() => {});
+        await cleanupConversationWorktree(index.get(convId));
         const ok = await index.delete(convId);
         if (!ok) return json(res, 404, { error: `会话 ${convId} 不存在` });
         return json(res, 200, { ok: true, conversationId: convId });
+      }
+
+      // 会话的咨询时间线（ask_peer / ask_teacher 账本）
+      const asksMatch = path.match(/^\/api\/conversations\/(\d+)\/asks$/);
+      if (asksMatch && req.method === "GET") {
+        const convId = Number(asksMatch[1]);
+        if (!index.get(convId) && !(await harness.conversation(convId, ctx))) {
+          return json(res, 404, { error: `会话 ${convId} 不存在` });
+        }
+        const snap = await harness.snapshot(AsksDoc, ctx);
+        const items = Object.values(snap?.items ?? {}).filter(Boolean);
+        const order = new Map((Array.isArray(snap?.order) ? snap.order : []).map((id, i) => [String(id), i]));
+        const rank = (a) => (a.createdAt ?? Number.MAX_SAFE_INTEGER) * 1000 + (order.get(String(a.id)) ?? 999);
+        const asks = items
+          .filter((a) => Number(a.fromConversationId) === convId || Number(a.toConversationId) === convId)
+          .sort((a, b) => rank(a) - rank(b))
+          .map((a) => projectAskRecord(a, { answerLimit: 4000 }))
+          .filter(Boolean);
+        return json(res, 200, { ok: true, conversationId: convId, asks });
       }
 
       const entriesMatch = path.match(/^\/api\/conversations\/(\d+)\/entries$/);
@@ -984,11 +1043,18 @@ export async function startServer(deps) {
           }
           const forked = await conv.fork(at, { ownership: { kind: "ownerless" } }, ctx);
           if (rec) {
-            await index.set(Number(forked.id), {
-              ...rec,
-              title: `${rec.title ?? rec.env} (fork)`,
-              createdAt: Date.now(),
-            });
+            // fork 的 SessionStateDoc 重置为 initial（mode="execute", worktreePath=null），元数据与工具锁同步对齐，绝不继承父会话的 worktreePath 以免误删
+            const { worktreePath: _wp, worktreeBranch: _wb, worktreeRepoRoot: _wr, source: _src, sourceThread: _st, archived: _arch, ...baseRec } = rec;
+            const forkReadOnly = Boolean(cfg.environments?.[rec.env]?.readOnly);
+            await harness.commit(async (tx) => {
+              await applyModeToolsInTx(tx, forked.id, { mode: "execute", readOnly: forkReadOnly });
+              await index.setInTx(tx, Number(forked.id), {
+                ...baseRec,
+                mode: "execute",
+                title: `${rec.title ?? rec.env} (fork)`,
+                createdAt: Date.now(),
+              });
+            }, ctx);
           }
           return json(res, 200, { ok: true, conversationId: Number(forked.id), env: rec?.env ?? null });
         }
@@ -1239,7 +1305,7 @@ export async function startServer(deps) {
       }
 
       // ---- git ----
-      const gitMatch = path.match(/^\/api\/git\/([^/]+)\/(status|diff)$/);
+      const gitMatch = path.match(/^\/api\/git\/([^/]+)\/(status|diff|log)$/);
       if (gitMatch && req.method === "GET") {
         const envName = decodeURIComponent(gitMatch[1]);
         const what = gitMatch[2];
@@ -1250,11 +1316,14 @@ export async function startServer(deps) {
         const modeParam = url.searchParams.get("mode");
         const mode = modeParam === "patch" || modeParam === "numstat" ? modeParam : "stat";
         const file = url.searchParams.get("file");
+        const limit = Math.min(100, Math.max(1, Math.round(Number(url.searchParams.get("limit") ?? 20) || 20)));
         const argv = what === "status"
           ? ["git", "status", "--porcelain=v1", "-b"]
-          : ["git", "--no-pager", "diff", "--no-color",
-             ...(mode === "patch" ? [] : mode === "numstat" ? ["--numstat"] : ["--stat"]),
-             ...(file ? ["--", file] : [])];
+          : what === "log"
+            ? ["git", "--no-pager", "log", "-n", String(limit), "--oneline"]
+            : ["git", "--no-pager", "diff", "--no-color",
+               ...(mode === "patch" ? [] : mode === "numstat" ? ["--numstat"] : ["--stat"]),
+               ...(file ? ["--", file] : [])];
         let out = "";
         const r = await env.exec(argv, {
           cwd,

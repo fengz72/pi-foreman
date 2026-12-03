@@ -133,6 +133,18 @@ export function projectToolResult(msg) {
   };
 }
 
+/**
+ * 当前 run 正在处理的最后一个 submission 的 id（pi.live.run.inputs 的末尾），没有进行中的 run 时为 null。
+ * 工具在执行中调用它即可把 plan / decision 归属到本轮输入。
+ */
+export function activeSubmissionId(liveDoc) {
+  const inputs = liveDoc?.run?.inputs;
+  if (!Array.isArray(inputs) || inputs.length === 0) return null;
+  const last = inputs.at(-1);
+  const n = id(last);
+  return Number.isFinite(n) ? n : null;
+}
+
 export function entryToText(entry) {
   const msgs = Array.isArray(entry?.model) ? entry.model : [];
   return msgs.map((m) => contentText(m?.content)).filter(Boolean).join("\n").trim();
@@ -417,6 +429,31 @@ export function describeUpstreamError(error) {
   const code = error.code ? `[${error.code}] ` : "";
   const name = error.constructor?.name && error.constructor.name !== "Error" ? `${error.constructor.name}: ` : "";
   return `${code}${name}${truncate(String(error.message ?? error), 300)}`;
+}
+
+/**
+ * AsksDoc 记录（ask_peer / ask_teacher）→ 对外 DTO。AsksDoc 是 foreman 自己的文档，这里只做字段归一化与截断。
+ */
+export function projectAskRecord(a, { answerLimit = 2000 } = {}) {
+  if (!a || typeof a !== "object") return undefined;
+  return {
+    id: a.id,
+    kind: a.kind ?? "ask",
+    source: a.source ?? "agent-tool",
+    status: a.status ?? "waiting",
+    ...(a.who ? { who: a.who } : {}),
+    ...(a.fromEnv ? { fromEnv: a.fromEnv } : {}),
+    ...(a.toEnv ? { toEnv: a.toEnv } : {}),
+    ...(a.fromConversationId !== undefined ? { fromConversationId: Number(a.fromConversationId) } : {}),
+    ...(a.toConversationId !== undefined ? { toConversationId: Number(a.toConversationId) } : {}),
+    ...(a.submissionId !== undefined && a.submissionId !== null ? { submissionId: Number(a.submissionId) } : {}),
+    question: a.question ?? null,
+    ...(a.answer ? { answer: truncate(a.answer, answerLimit) } : {}),
+    ...(a.error ? { error: a.error } : {}),
+    elapsedMs: a.elapsedMs ?? null,
+    createdAt: a.createdAt ?? null,
+    updatedAt: a.updatedAt ?? null,
+  };
 }
 
 export function truncate(s, n) {

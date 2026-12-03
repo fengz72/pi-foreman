@@ -30,6 +30,8 @@ export interface EnvRow {
   cwd: string | null;
   description?: string | null;
   fsGroup?: string | null;
+  readOnly?: boolean;
+  inspectAllowPrefixes?: string[];
   workspaces?: WorkspaceConfig[];
   config?: EnvironmentRowView["config"];
   status?: EnvStatusView;
@@ -56,7 +58,7 @@ export interface ResetRequest {
   handoff?: string;
 }
 
-export type FilesMode = "files" | "git" | "skills";
+export type FilesMode = "files" | "git" | "skills" | "asks";
 
 interface AppStore {
   bootstrap: BootstrapResponse | null;
@@ -398,6 +400,8 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
         cwd: e.cwd,
         description: e.description,
         fsGroup: e.fsGroup,
+        readOnly: e.readOnly,
+        inspectAllowPrefixes: e.inspectAllowPrefixes,
         workspaces: e.workspaces,
         config: e.config,
         ...(live.has(e.name) ? { status: live.get(e.name) } : {}),

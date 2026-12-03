@@ -219,6 +219,8 @@ export interface EnvironmentConfig {
   fsGroup?: string;
   description?: string;
   workspaces?: WorkspaceConfig[];
+  readOnly?: boolean;
+  inspectAllowPrefixes?: string[];
 }
 
 export interface EnvironmentRowView {
@@ -232,6 +234,10 @@ export interface EnvironmentRowView {
   description?: string | null;
   fsGroup?: string | null;
   workspaces?: WorkspaceConfig[];
+  /** 只读环境：会话物理移除 write / edit 工具 */
+  readOnly?: boolean;
+  /** op=exec 允许的命令前缀白名单（空数组 = 不限制） */
+  inspectAllowPrefixes?: string[];
   config?: EnvironmentConfig;
 }
 
@@ -244,6 +250,7 @@ export interface EnvStatusView {
   kind: EnvKind;
   checkedAt?: number;
   cwd: string | null;
+  readOnly?: boolean;
   ok: boolean;
   mode?: string;
   os?: string;
@@ -422,6 +429,42 @@ export interface ConversationMeta {
   named?: boolean;
   createdAt?: number;
   archived?: boolean;
+  /** 来源："t3"（T3 Code 编排者经 MCP）| "mcp" | 其他 */
+  source?: string;
+  /** T3 Code 的线程 id（source === "t3" 时存在） */
+  sourceThread?: string;
+  /** 引擎模式：plan 下 write / edit 被物理移除 */
+  mode?: "plan" | "execute";
+  /** 会话独占的 git worktree 路径（foreman_run(worktree: true)） */
+  worktreePath?: string | null;
+}
+
+/** AsksDoc 账本记录（ask_peer / ask_teacher），按会话时间线展示 */
+export type AskStatus = "waiting" | "answered" | "failed";
+
+export interface AskRecordDto {
+  id: string;
+  kind: string;
+  source: string;
+  status: AskStatus | string;
+  who?: string;
+  toEnv?: string;
+  fromEnv?: string;
+  fromConversationId?: number;
+  toConversationId?: number;
+  submissionId?: number;
+  question: string | null;
+  answer?: string;
+  error?: string;
+  elapsedMs?: number | null;
+  createdAt?: number | null;
+  updatedAt?: number | null;
+}
+
+export interface ConversationAsksResponse {
+  ok: boolean;
+  conversationId: number;
+  asks: AskRecordDto[];
 }
 
 export interface BootstrapResponse {

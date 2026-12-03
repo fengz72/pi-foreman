@@ -311,6 +311,15 @@ export function validateConfig(cfg) {
     if (env.shellEnv !== undefined && (typeof env.shellEnv !== "object" || env.shellEnv === null)) {
       errors.push(`${name}: shellEnv 必须是对象`);
     }
+    if (env.readOnly !== undefined && typeof env.readOnly !== "boolean") {
+      errors.push(`${name}: readOnly 必须是布尔值`);
+    }
+    if (env.inspectAllowPrefixes !== undefined) {
+      if (!Array.isArray(env.inspectAllowPrefixes)
+        || !env.inspectAllowPrefixes.every((x) => typeof x === "string" && x.trim().length > 0)) {
+        errors.push(`${name}: inspectAllowPrefixes 必须是非空字符串数组`);
+      }
+    }
     if (env.workspaces !== undefined) {
       if (!Array.isArray(env.workspaces)) {
         errors.push(`${name}: workspaces 必须是数组`);
@@ -330,6 +339,32 @@ export function validateConfig(cfg) {
     }
   }
 
+  if (cfg.peer?.teachers !== undefined) {
+    if (!cfg.peer.teachers || typeof cfg.peer.teachers !== "object" || Array.isArray(cfg.peer.teachers)) {
+      errors.push("peer.teachers 必须是对象（codex / gemini / 自定义名 → { command, args?, timeoutMs? }）");
+    } else {
+      for (const [who, spec] of Object.entries(cfg.peer.teachers)) {
+        if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+          errors.push(`peer.teachers.${who} 必须是对象`);
+          continue;
+        }
+        if (typeof spec.command !== "string" || !spec.command.trim()) {
+          errors.push(`peer.teachers.${who}.command 必须是非空字符串`);
+        }
+        if (spec.args !== undefined && (!Array.isArray(spec.args) || !spec.args.every((a) => typeof a === "string"))) {
+          errors.push(`peer.teachers.${who}.args 必须是字符串数组`);
+        }
+        if (spec.timeoutMs !== undefined && (typeof spec.timeoutMs !== "number" || !(spec.timeoutMs > 0))) {
+          errors.push(`peer.teachers.${who}.timeoutMs 必须是正数`);
+        }
+      }
+    }
+  }
+  if (cfg.peer?.teacherMaxCalls !== undefined
+    && (!Number.isInteger(cfg.peer.teacherMaxCalls) || cfg.peer.teacherMaxCalls < 1)) {
+    errors.push("peer.teacherMaxCalls 必须是正整数");
+  }
+
   if (errors.length) throw new Error(`配置校验失败:\n  - ${errors.join("\n  - ")}`);
   return cfg;
 }
@@ -341,6 +376,7 @@ export const HOST_WRITABLE_FIELDS = Object.freeze([
 export const ENV_WRITABLE_FIELDS = Object.freeze([
   "host", "runtime", "container", "containerUser", "daemonPath",
   "cwd", "binDir", "shellEnv", "fsGroup", "description", "workspaces",
+  "readOnly", "inspectAllowPrefixes",
 ]);
 
 export function normalizeWorkspaceCwd(cwd) {
@@ -447,6 +483,23 @@ export function normalizeEnvInput(input) {
         clean[String(k)] = String(v);
       }
       if (Object.keys(clean).length) env.shellEnv = clean;
+      continue;
+    }
+    if (key === "readOnly") {
+      if (typeof value === "boolean") {
+        env.readOnly = value;
+      } else if (value === "true" || value === "false") {
+        env.readOnly = value === "true";
+      } else {
+        throw new Error("readOnly 必须是布尔值");
+      }
+      continue;
+    }
+    if (key === "inspectAllowPrefixes") {
+      const list = Array.isArray(value) ? value : typeof value === "string" ? value.split(",") : null;
+      if (!list) throw new Error("inspectAllowPrefixes 必须是字符串数组");
+      const clean = [...new Set(list.map((x) => String(x ?? "").trim()).filter(Boolean))];
+      if (clean.length) env.inspectAllowPrefixes = clean;
       continue;
     }
     if (key === "workspaces") {

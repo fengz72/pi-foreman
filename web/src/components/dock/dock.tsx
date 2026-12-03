@@ -1,8 +1,8 @@
 /**
- * 右侧停靠区：文件 / git / Skills 三个视图，标题行用三个图标切换。
+ * 右侧停靠区：文件 / git / Skills / 协作 四个视图，标题行用四个图标切换。
  * 收起时只留一条竖把手。
  */
-import { FolderIcon, GitBranchIcon, PanelRightCloseIcon, PanelRightOpenIcon, SparklesIcon } from "lucide-react";
+import { FolderIcon, GitBranchIcon, MessagesSquareIcon, PanelRightCloseIcon, PanelRightOpenIcon, SparklesIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useApp, type FilesMode } from "@/state/app-store";
 import { FilesPanel } from "./files-panel";
@@ -11,7 +11,8 @@ const VIEWS: { id: FilesMode; label: string; icon: typeof FolderIcon }[] = [
   { id: "files", label: "文件", icon: FolderIcon },
   { id: "git", label: "git", icon: GitBranchIcon },
   { id: "skills", label: "Skills", icon: SparklesIcon },
-];
+  { id: "asks", label: "协作", icon: MessagesSquareIcon },
+];;
 
 function ViewButtons({ collapsed }: { collapsed?: boolean }) {
   const { filesMode, setFilesMode } = useApp();

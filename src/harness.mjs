@@ -2,13 +2,15 @@
  * Harness 装配 + SQLite 会话元数据索引 + 协作扩展注册。
  */
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { createRegistry, Harness } from "@earendil-works/pi-durable";
+import { createRegistry, Harness, configure } from "@earendil-works/pi-durable";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { paths } from "./config.mjs";
-import { DurableConvIndex } from "./docs.mjs";
+import { DurableConvIndex, SessionStateDoc } from "./docs.mjs";
 import { PeerExtension } from "./tasks/ask-peer.mjs";
 import { createPeerToolsExtension } from "./tasks/peer-tools.mjs";
+import { createModeToolsExtension, applyModeToolsInTx } from "./tasks/mode-tools.mjs";
+import { createTeacherToolsExtension } from "./tasks/teacher-tools.mjs";
 import { createWorkspaceExtension } from "./tasks/workspace-extension.mjs";
 
 export const CONTEXT = BACKGROUND_CONTEXT;
@@ -19,6 +21,10 @@ export function createFleetRegistry({ cfg, getHarness, getIndex, getModels } = {
   registry.install(PeerExtension);
   if (cfg && getIndex) {
     registry.install(createWorkspaceExtension({ cfg, getIndex }));
+    // 模式状态机（foreman-mode section + submit_plan / ask_user / report_artifacts）
+    registry.install(createModeToolsExtension({ cfg, getIndex }));
+    // ask_teacher：宿主机本地顾问 CLI（codex / gemini）
+    registry.install(createTeacherToolsExtension({ cfg, getIndex }));
   }
   if (cfg && getHarness && getIndex) {
     registry.install(createPeerToolsExtension({ cfg, getHarness, getIndex, getModels }));
@@ -72,11 +78,31 @@ function mergedSettings(cfg, override) {
   return Object.keys(merged).length ? merged : undefined;
 }
 
-/** 建一个绑定到指定环境的会话（创建会话与元数据落盘尽可能同步） */
-export async function createEnvConversation(harness, index, { env, cwd, model, thinkingLevel, title, named }) {
-  const { configure } = await import("@earendil-works/pi-durable");
+/**
+ * 建一个绑定到指定环境的会话（创建会话、工具裁剪、SessionStateDoc 初始化与元数据落盘在同一事务内）。
+ * mode="plan" 或环境 readOnly=true 时物理移除 write / edit；worktree* 记录会话独占的 git worktree。
+ */
+export async function createEnvConversation(
+  harness,
+  index,
+  {
+    env, cwd, model, thinkingLevel, title, named,
+    mode = "execute", readOnly = false, source, sourceThread,
+    worktreePath = null, worktreeBranch = null, worktreeRepoRoot = null,
+  },
+) {
   const createdAt = Date.now();
-  const meta = { env, cwd, title: title ?? `${env}${cwd ? `:${cwd}` : ""}`, createdAt, ...(named ? { named: true } : {}) };
+  const meta = {
+    env,
+    cwd,
+    title: title ?? `${env}${cwd ? `:${cwd}` : ""}`,
+    createdAt,
+    mode,
+    ...(named ? { named: true } : {}),
+    ...(source ? { source } : {}),
+    ...(sourceThread ? { sourceThread } : {}),
+    ...(worktreePath ? { worktreePath, worktreeBranch, ...(worktreeRepoRoot ? { worktreeRepoRoot } : {}) } : {}),
+  };
   const id = await harness.commit(async (tx) => {
     const created = await tx.createConversation({ ownership: { kind: "ownerless" } });
     const change = {
@@ -87,6 +113,11 @@ export async function createEnvConversation(harness, index, { env, cwd, model, t
     if (Object.keys(change).length > 0) {
       await configure(tx, created.id, change);
     }
+    await applyModeToolsInTx(tx, created.id, { mode, readOnly });
+    const s = await tx.doc(SessionStateDoc, created.id);
+    s.mode = mode;
+    if (worktreePath) s.worktreePath = worktreePath;
+    if (worktreeBranch) s.worktreeBranch = worktreeBranch;
     await index.setInTx(tx, created.id, meta);
     return created.id;
   }, CONTEXT);

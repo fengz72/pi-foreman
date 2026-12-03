@@ -54,6 +54,39 @@ function displayTitle(c: ConversationMeta): string {
   return t;
 }
 
+/** 来源判定：MCP 入口登记了 source，或标题带 [t3:<thread>] 前缀 */
+function isT3Conversation(c: ConversationMeta): boolean {
+  return c.source === "t3" || Boolean(c.title?.startsWith("[t3:"));
+}
+
+type SourceFilter = "all" | "t3" | "local";
+const SOURCE_FILTERS: { id: SourceFilter; label: string }[] = [
+  { id: "all", label: "全部" },
+  { id: "t3", label: "T3" },
+  { id: "local", label: "本地" },
+];
+
+/** 会话行上的小徽章：来源（T3）/ 模式（plan） */
+function ConvBadges({ c }: { c: ConversationMeta }) {
+  return (
+    <>
+      {isT3Conversation(c) && (
+        <span
+          className="bg-peer/12 text-peer shrink-0 rounded px-1 py-px text-[9.5px] font-medium"
+          title={c.sourceThread ? `T3 Code 线程 ${c.sourceThread}` : "来自 T3 Code 编排者"}
+        >
+          T3
+        </span>
+      )}
+      {c.mode === "plan" && (
+        <span className="bg-warn/12 text-warn shrink-0 rounded px-1 py-px text-[9.5px] font-medium" title="mode=plan：write / edit 已锁定">
+          plan
+        </span>
+      )}
+    </>
+  );
+}
+
 /**
  * 左栏：新建会话 + 环境平铺（Codex 侧栏的两层结构：环境 → 会话）。
  * Host 不再分组（它是配置细节，进 tooltip）；连接质量只用环境行上的一个四色点。
@@ -76,6 +109,7 @@ export function EnvList() {
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [confirmDeleteConv, setConfirmDeleteConv] = useState<number | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [sourceFilter, setSourceFilter] = useState<SourceFilter>("all");
 
   // 本机固定在最前，其余按显示名排序
   const ordered = useMemo(
@@ -95,6 +129,8 @@ export function EnvList() {
   const byEnv = useMemo(() => {
     const m = new Map<string, ConversationMeta[]>();
     for (const c of conversations) {
+      if (sourceFilter === "t3" && !isT3Conversation(c)) continue;
+      if (sourceFilter === "local" && isT3Conversation(c)) continue;
       const list = m.get(c.env) ?? [];
       list.push(c);
       m.set(c.env, list);
@@ -103,7 +139,7 @@ export function EnvList() {
       list.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
     }
     return m;
-  }, [conversations]);
+  }, [conversations, sourceFilter]);
 
   const toggle = (name: string, currentOpen: boolean) =>
     setExpanded((e) => ({ ...e, [name]: !currentOpen }));
@@ -201,6 +237,7 @@ export function EnvList() {
             </span>
           )}
           {running && <StatusDot tone="ok" live size="sm" className="shrink-0" />}
+          <ConvBadges c={c} />
           <span className={cn("truncate text-[13px]", running && "text-foreground")}>{displayTitle(c)}</span>
         </button>
 
@@ -352,6 +389,30 @@ export function EnvList() {
           <PlusIcon className="size-4" />
         </button>
       </div>
+
+      {/* 来源筛选：全部 / T3（编排者经 MCP 发起）/ 本地（GUI 直接创建） */}
+      {conversations.length > 0 && (
+        <div className="border-line mx-2 mb-1 flex h-6 shrink-0 items-center gap-0.5 rounded-md border p-0.5" role="tablist" aria-label="会话来源筛选">
+          {SOURCE_FILTERS.map((f) => {
+            const active = sourceFilter === f.id;
+            return (
+              <button
+                key={f.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setSourceFilter(f.id)}
+                className={cn(
+                  "h-full flex-1 rounded px-2 text-[11px] transition-colors",
+                  active ? "bg-surface-3 text-foreground" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {f.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       <div className="pg-scroll-y flex-1 space-y-2 px-2 py-2">
         {bootstrapError && (

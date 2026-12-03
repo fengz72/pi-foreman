@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils";
 import { bytes as fmtBytes, dateTime, dirname as dirOf } from "@/lib/format";
 import { type GitFileState, gitStateMeta, parseGitStatus, UnifiedDiff } from "@/components/common/diff";
 import { useApp } from "@/state/app-store";
+import { AsksPanel } from "./asks-panel";
 import { SkillsManager } from "./skills-manager";
 import { Placeholder } from "@/components/common/status";
 import { Button } from "@/components/ui/button";
@@ -176,6 +177,9 @@ export function FilesPanel() {
     setSelected(null);
     setOpenInEdit(false);
   };
+
+  // 协作时间线：只读本地 AsksDoc，不依赖环境选择 / 在线状态，所以不套文件面板的工具栏与离线占位
+  if (mode === "asks") return <AsksPanel />;
 
   return (
     // Dock 已经有「文件」标题行，这里不再套一层标题；只有 工具栏 → 位置栏 → 内容

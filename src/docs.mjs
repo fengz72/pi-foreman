@@ -1,9 +1,11 @@
 /**
  * 基于 pi-durable defineDoc 的 SQLite 事务化持久化状态（彻底取代 conversations.json 与 feed.jsonl）。
  *
- * 两份 session 级文档：
- *   1. ConvMetaDoc (foreman.conv-meta) —— 会话与环境、cwd、标题、归档状态映射（与创建、/cd、fork 同步）
- *   2. AsksDoc     (foreman.asks)      —— 进行中的跨环境提问账本，供 ask_peer 做防环与限深检查
+ * 三份 session 级文档 + 一份会话级文档：
+ *   1. ConvMetaDoc         (foreman.conv-meta)     —— 会话与环境、cwd、标题、归档状态映射（与创建、/cd、fork 同步）
+ *   2. AsksDoc             (foreman.asks)          —— 进行中的跨环境提问 / ask_teacher 账本，供 ask_peer 做防环与限深检查
+ *   3. McpIdempotencyDoc   (foreman.mcp-idempotency) —— MCP foreman_run 的 requestId 幂等表（LRU）
+ *   4. SessionStateDoc     (foreman.session-state)  —— 会话级引擎状态机：mode / worktree / plan / decision / artifacts
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -23,6 +25,61 @@ export const AsksDoc = defineDoc({
   scope: "session",
   initial: () => ({ items: {}, order: [] }),
   checkpointWhen: (_val, ops) => ops.length > 30,
+});
+
+export const McpIdempotencyDoc = defineDoc({
+  kind: "foreman.mcp-idempotency",
+  version: 1,
+  scope: "session",
+  initial: () => ({ items: {}, order: [] }),
+  checkpointWhen: (_val, ops) => ops.length > 30,
+});
+
+/**
+ * 在已打开的事务内登记 / 更新一条 requestId 幂等记录（LRU：命中则移到末尾，超过 maxEntries 淘汰最旧）。
+ * 与「创建会话」在同一事务内调用，才能保证并发重入只创建一个会话。
+ */
+export async function recordIdempotencyInTx(tx, requestId, entry, maxEntries = 500) {
+  const doc = await tx.doc(McpIdempotencyDoc);
+  const key = String(requestId);
+  doc.items[key] = { ...(doc.items[key] ?? {}), ...entry };
+  const at = doc.order.indexOf(key);
+  if (at >= 0) doc.order.splice(at, 1);
+  doc.order.push(key);
+  while (doc.order.length > maxEntries) {
+    const drop = doc.order.shift();
+    if (drop !== undefined) delete doc.items[drop];
+  }
+  return doc.items[key];
+}
+
+/** 在已打开的事务内删除一条 requestId 幂等记录（会话创建后续失败需要回滚登记时使用） */
+export async function removeIdempotencyInTx(tx, requestId) {
+  const doc = await tx.doc(McpIdempotencyDoc);
+  const key = String(requestId);
+  delete doc.items[key];
+  const at = doc.order.indexOf(key);
+  if (at >= 0) doc.order.splice(at, 1);
+}
+
+/**
+ * 会话级引擎状态机（latest-only；fork 出的新会话回到 initial，不继承父会话的 mode / plan / artifacts）。
+ */
+export const SessionStateDoc = defineDoc({
+  kind: "foreman.session-state",
+  version: 1,
+  scope: "conversation",
+  history: "latest",
+  fork: "initial",
+  initial: () => ({
+    mode: "execute",
+    worktreePath: null,
+    worktreeBranch: null,
+    submittedPlan: null,
+    pendingDecision: null,
+    artifacts: null,
+  }),
+  checkpointWhen: () => true,
 });
 
 /**
@@ -115,6 +172,14 @@ export class DurableConvIndex {
     return true;
   }
 
+  /** 在已打开的事务内删除（与其他文档写入保持同一事务），同步内存缓存 */
+  async deleteInTx(tx, conversationId) {
+    const id = Number(conversationId);
+    const doc = await tx.doc(ConvMetaDoc);
+    delete doc.items[String(id)];
+    this.#cache.delete(id);
+  }
+
   forEnv(envName, { includeArchived = false } = {}) {
     return [...this.#cache.entries()]
       .filter(([, v]) => v.env === envName && (includeArchived || !v.archived))
@@ -128,21 +193,30 @@ export class DurableConvIndex {
   }
 }
 
-/** 读写 AsksDoc 的助手 */
+/** AsksDoc 的历史条数上限 */
 const MAX_ASKS_HISTORY = 250;
 
+/**
+ * 在已打开的事务内写入 / 更新一条 ask 记录（ask_peer 与 ask_teacher 共用），并按 MAX_ASKS_HISTORY 截断历史。
+ */
+export async function appendAskInTx(tx, record) {
+  const doc = await tx.doc(AsksDoc);
+  const key = String(record.id);
+  const exists = Boolean(doc.items[key]);
+  doc.items[key] = { ...(doc.items[key] ?? {}), ...record };
+  if (!exists) {
+    doc.order.push(key);
+    while (doc.order.length > MAX_ASKS_HISTORY) {
+      const drop = doc.order.shift();
+      if (drop !== undefined) delete doc.items[drop];
+    }
+  }
+  return doc.items[key];
+}
+
+/** 读写 AsksDoc 的助手 */
 export async function upsertAskRecord(harness, ctx, record) {
   await harness.commit(async (tx) => {
-    const doc = await tx.doc(AsksDoc);
-    const key = String(record.id);
-    const exists = Boolean(doc.items[key]);
-    doc.items[key] = { ...(doc.items[key] ?? {}), ...record };
-    if (!exists) {
-      doc.order.push(key);
-      while (doc.order.length > MAX_ASKS_HISTORY) {
-        const drop = doc.order.shift();
-        if (drop !== undefined) delete doc.items[drop];
-      }
-    }
+    await appendAskInTx(tx, record);
   }, ctx);
 }

@@ -9,12 +9,10 @@
  *        - 进行中的提问同步记入 AsksDoc，供后续调用做防环检查。
  */
 import { randomUUID } from "node:crypto";
-import {
-  SubmissionSettled, defineExtension, defineTool, section,
-} from "@earendil-works/pi-durable";
+import { LiveDoc, SubmissionSettled, defineExtension, defineTool, section } from "@earendil-works/pi-durable";
 import { int, obj, opt, str } from "@earendil-works/pi-schema";
-import { AsksDoc, upsertAskRecord } from "../docs.mjs";
-import { entryToText, projectSubmission, signalValue, truncate } from "../projection.mjs";
+import { AsksDoc, appendAskInTx, upsertAskRecord } from "../docs.mjs";
+import { activeSubmissionId, entryToText, projectSubmission, signalValue, truncate } from "../projection.mjs";
 
 export function createPeerToolsExtension({ cfg, getHarness, getIndex, getModels }) {
   const topologySection = section("foreman-topology", async (input) => {
@@ -222,8 +220,9 @@ export function createPeerToolsExtension({ cfg, getHarness, getIndex, getModels 
           requestId: `foreman.ask_peer_tool:${api.taskId}`,
           notify: { taskId: api.taskId, key: "answered" },
         });
-        const doc = await tx.doc(AsksDoc);
-        doc.items[askId] = {
+        // 归属到本轮输入：settle() 的 consultations[] 按 submissionId 过滤
+        const submissionId = activeSubmissionId(await tx.doc(LiveDoc, api.conversationId));
+        await appendAskInTx(tx, {
           id: askId,
           kind: "ask",
           source: "agent-tool",
@@ -233,11 +232,11 @@ export function createPeerToolsExtension({ cfg, getHarness, getIndex, getModels 
           fromConversationId: myId,
           toConversationId: targetConvId,
           taskId: Number(api.taskId),
+          submissionId,
           question: truncate(args.question, 2000),
           createdAt: askedAt,
           updatedAt: askedAt,
-        };
-        if (!doc.order.includes(askId)) doc.order.push(askId);
+        });
       }, context);
 
       return {

@@ -2,7 +2,7 @@
  * REST 客户端（v2）。
  */
 import type {
-  ApiError, BootstrapResponse, CompactResponse, ConfigureRequest,
+  ApiError, AskRecordDto, BootstrapResponse, CompactResponse, ConfigureRequest,
   ConfigureResponse, CreateConversationResponse, DeployResponse,
   EnvironmentConfig, EnvironmentListResponse, EnvironmentMutationResponse,
   EnvStatusView, EntryView, ExecView, ForkResponse, HostConfig, HostRowView,
@@ -88,6 +88,9 @@ export const api = {
     request<SubmitResponse>("POST", `/api/conversations/${conversationId}/messages`, { content }),
   abort: (conversationId: number) =>
     request<{ ok: boolean }>("POST", `/api/conversations/${conversationId}/abort`),
+  /** 会话的咨询时间线（ask_peer / ask_teacher 账本） */
+  fetchConversationAsks: (conversationId: number) =>
+    request<{ ok: boolean; conversationId: number; asks: AskRecordDto[] }>("GET", `/api/conversations/${conversationId}/asks`),
   compact: (conversationId: number, instructions?: string) =>
     request<CompactResponse>("POST", `/api/conversations/${conversationId}/compact`, instructions === undefined ? {} : { instructions }),
   reset: (conversationId: number, handoff?: string) =>
@@ -181,4 +184,6 @@ export const api = {
     request<ExecView>("GET", `/api/git/${encodeURIComponent(env)}/status${q({ cwd })}`),
   gitDiff: (env: string, opts?: { cwd?: string; file?: string; mode?: "stat" | "numstat" | "patch" }) =>
     request<ExecView>("GET", `/api/git/${encodeURIComponent(env)}/diff${q(opts ?? {})}`),
+  gitLog: (env: string, opts?: { cwd?: string; limit?: number }) =>
+    request<ExecView>("GET", `/api/git/${encodeURIComponent(env)}/log${q(opts ?? {})}`),
 };

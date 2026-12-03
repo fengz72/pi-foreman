@@ -507,7 +507,10 @@ async function cmdAsk(args) {
           if (c) return c;
         }
       }
-      return createEnvConversation(harness, index, { env: name, cwd: cfg.environments[name].cwd, model, title: `ask-${name}` });
+      return createEnvConversation(harness, index, {
+        env: name, cwd: cfg.environments[name].cwd, model, title: `ask-${name}`,
+        readOnly: Boolean(cfg.environments[name].readOnly),
+      });
     };
     const convFrom = await convOf(fromEnv);
     const convTo = await convOf(toEnv, fromEnv === toEnv ? Number(convFrom.id) : undefined);

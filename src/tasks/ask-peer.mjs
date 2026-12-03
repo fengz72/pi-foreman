@@ -131,6 +131,7 @@ export async function resolveOrCreateEnvConversation({ harness, index, cfg, mode
     cwd: cfg.environments[envName].cwd,
     model,
     title: `${envName}`,
+    readOnly: Boolean(cfg.environments[envName].readOnly),
   });
   return { conversationId: Number(conv.id), rec: index.get(Number(conv.id)) };
 }
