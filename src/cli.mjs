@@ -14,6 +14,15 @@
  *   foreman serve [--port 8788] [--host 127.0.0.1]
  *   foreman conversations          列出已登记会话
  */
+if (!process.env.PI_FOREMAN_DEBUG) {
+  const origEmitWarning = process.emitWarning;
+  process.emitWarning = (warning, ...args) => {
+    const type = typeof args[0] === "string" ? args[0] : args[0]?.type ?? warning?.name;
+    if (type === "ExperimentalWarning") return;
+    return origEmitWarning.call(process, warning, ...args);
+  };
+}
+
 import { createInterface } from "node:readline/promises";
 import { bootstrap, installedPiVersion } from "./bootstrap.mjs";
 import { BACKGROUND_CONTEXT as CONTEXT } from "@earendil-works/chord/context";
@@ -119,9 +128,20 @@ async function cmdDoctor() {
   check(nested === 0, "无嵌套的 chord/pi-durable 副本", `发现 ${nested} 个嵌套副本 → instanceof 会静默失效`);
 
   head("4. Provider 与模型（自动发现 Pi 扩展）");
-  const { buildModels, listProvidersWithAuth, refreshAllModels } = await import("./providers.mjs");
+  const { buildModels, listProvidersWithAuth, refreshAllModels, detectPiRuntimeSkew } = await import("./providers.mjs");
+  const skew = detectPiRuntimeSkew();
+  if (skew.skewed) {
+    warn(`本机 Pi ${skew.installed} 与内置解析器 ${skew.bundled} 版本不一致 → 请升级 pi-foreman`);
+  } else if (skew.installed) {
+    info(`Pi 运行时 ${skew.installed}，扩展解析器版本一致`);
+  } else {
+    info(`未检测到本机 Pi 安装，使用内置解析器 ${skew.bundled ?? "?"}`);
+  }
   const { models, discoveredExtensions, extensionProviders, errors } = await buildModels(cfg);
-  for (const ext of discoveredExtensions) ok(`发现扩展 ${ext.label}（注册 ${ext.registeredProviders} 个 provider）`);
+  for (const ext of discoveredExtensions) {
+    if (ext.registeredProviders > 0) ok(`Provider 扩展 ${ext.label}（注册 ${ext.registeredProviders} 个 provider）`);
+    else info(`跳过非 Provider 扩展 ${ext.label}（工具/命令扩展仅在原生 pi CLI 生效）`);
+  }
   for (const e of errors) warn(`扩展加载警告: ${e}`);
   await refreshAllModels(models, { allowNetwork: true });
   const providers = await listProvidersWithAuth(models, extensionProviders);
@@ -365,9 +385,9 @@ async function cmdAsk(args) {
 
   try {
     const model = await resolveDefaultModel(models, cfg);
-    const convOf = async (name) => {
+    const convOf = async (name, excludeId) => {
       if (!forceNew) {
-        const existing = index.forEnv(name);
+        const existing = index.forEnv(name).filter((c) => c.conversationId !== excludeId);
         if (existing.length) {
           const newest = existing.reduce((a, b) => ((b.createdAt ?? 0) > (a.createdAt ?? 0) ? b : a));
           const c = await harness.conversation(newest.conversationId, CONTEXT);
@@ -377,7 +397,7 @@ async function cmdAsk(args) {
       return createEnvConversation(harness, index, { env: name, cwd: cfg.environments[name].cwd, model, title: `ask-${name}` });
     };
     const convFrom = await convOf(fromEnv);
-    const convTo = await convOf(toEnv);
+    const convTo = await convOf(toEnv, fromEnv === toEnv ? Number(convFrom.id) : undefined);
     console.log(`\x1b[1m${fromEnv}\x1b[0m(#${convFrom.id}) ──问──> \x1b[1m${toEnv}\x1b[0m(#${convTo.id})`);
 
     const res = await askPeer({ harness, index, cfg, models, ctx: CONTEXT }, {
@@ -404,12 +424,13 @@ async function cmdServe(args) {
   }
 
   const { openFleet, createEnvConversation } = await import("./harness.mjs");
-  const { buildModels, refreshAllModels } = await import("./providers.mjs");
+  const { buildModels, refreshAllModels, detectPiRuntimeSkew } = await import("./providers.mjs");
   const { startServer } = await import("./server.mjs");
   const { fileURLToPath } = await import("node:url");
   const { existsSync } = await import("node:fs");
   const { join, dirname } = await import("node:path");
 
+  const skew = detectPiRuntimeSkew();
   const { models, discoveredExtensions, extensionProviders, errors } = await buildModels(cfg);
   for (const e of errors) warn(e);
   const refreshed = await refreshAllModels(models, { allowNetwork: true });
@@ -429,15 +450,24 @@ async function cmdServe(args) {
   });
   svcRef = svc;
 
+  const providerExts = discoveredExtensions.filter((d) => d.registeredProviders > 0);
+  const skippedExts = discoveredExtensions.filter((d) => d.registeredProviders === 0);
+
   console.log(`\n\x1b[1mpi-foreman v2 服务已启动\x1b[0m`);
-  console.log(`  ${svc.origin}`);
-  console.log(`  数据目录: ${dir}`);
-  console.log(`  发现扩展: ${discoveredExtensions.length ? discoveredExtensions.map((d) => d.label).join(", ") : "(无)"}`);
-  console.log(`  环境:     ${Object.keys(cfg.environments ?? {}).join(", ") || "(无)"}`);
+  if (skew.skewed) {
+    warn(`本机 Pi ${skew.installed} 与内置解析器 ${skew.bundled} 版本不一致 → 可升级 pi-foreman`);
+  }
+  console.log(`  地址:       ${svc.origin}`);
+  console.log(`  数据目录:   ${dir}`);
+  console.log(`  Provider:   ${providerExts.length ? providerExts.map((d) => `${d.label} (${d.registeredProviders})`).join(", ") : "仅内置"}`);
+  console.log(`  环境:       ${Object.keys(cfg.environments ?? {}).join(", ") || "(无)"}`);
+  if (skippedExts.length > 0) {
+    console.log(`  跳过扩展:   ${skippedExts.map((d) => d.label).join(", ")}（非 Provider 扩展，仅在原生 pi CLI 生效）`);
+  }
   if (!svc.origin.startsWith("http://127.0.0.1") && !svc.origin.startsWith("http://localhost")) {
     console.log(`  \x1b[33m⚠️  绑定在 ${host}，请确认这是可信网络。\x1b[0m`);
   }
-  console.log(`  Ctrl-C 退出\n`);
+  console.log(`  按 Ctrl-C 退出\n`);
 
   let closing = false;
   const shutdown = async (signal) => {

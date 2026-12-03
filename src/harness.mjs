@@ -73,10 +73,10 @@ function mergedSettings(cfg, override) {
 }
 
 /** 建一个绑定到指定环境的会话（创建会话与元数据落盘尽可能同步） */
-export async function createEnvConversation(harness, index, { env, cwd, model, thinkingLevel, title }) {
+export async function createEnvConversation(harness, index, { env, cwd, model, thinkingLevel, title, named }) {
   const { configure } = await import("@earendil-works/pi-durable");
   const createdAt = Date.now();
-  const meta = { env, cwd, title: title ?? `${env}${cwd ? `:${cwd}` : ""}`, createdAt };
+  const meta = { env, cwd, title: title ?? `${env}${cwd ? `:${cwd}` : ""}`, createdAt, ...(named ? { named: true } : {}) };
   const id = await harness.commit(async (tx) => {
     const created = await tx.createConversation({ ownership: { kind: "ownerless" } });
     const change = {

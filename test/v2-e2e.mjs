@@ -81,7 +81,7 @@ try {
   assert.equal(migrated.environments.local.host, "local");
 
   // ── 2. Pi 扩展自动发现（临时模拟扩展 + 交互登录） ────────────────────────
-  const { entries: autoDiscovered } = discoverExtensionEntries({});
+  const { entries: autoDiscovered } = await discoverExtensionEntries({});
   assert.ok(Array.isArray(autoDiscovered));
 
   const mockExtFile = join(dir, "mock-ext.mjs");
@@ -174,8 +174,11 @@ try {
   };
 
   let enableAskPeerScenario = false;
+  let enableSameEnvNoOtherScenario = false;
+  let enableSameEnvAskScenario = false;
   let enableReadSkillScenario = false;
   let askPeerTargetConvId = null;
+  let askPeerSameEnvTargetConvId = null;
 
   const factoryFn = async (transcript) => {
     // 每次调用后自动重新追加自身，确保后续轮次不耗尽
@@ -185,8 +188,8 @@ try {
       transcript.systemPrompt ?? "",
       ...msgs.filter((m) => m.role === "system").map((m) => Object.values(m.sections ?? {}).filter(Boolean).join("\n")),
     ].join("\n");
-    const isEnvA = sys.includes('Your current environment name is "env_a"');
-    const isEnvB = sys.includes('Your current environment name is "env_b"');
+    const isEnvA = sys.includes('in environment "env_a"');
+    const isEnvB = sys.includes('in environment "env_b"');
     const nonSys = msgs.filter((m) => m.role !== "system");
     const last = nonSys[nonSys.length - 1];
     const lastText = textOfMsg(last);
@@ -219,6 +222,29 @@ try {
     }
     if (enableAskPeerScenario && isEnvB && lastText.includes("PING_FROM_A")) {
       return fauxAssistantMessage("PONG_FROM_B");
+    }
+    // 同环境但只有当前一个会话：只传 targetEnv 不应新建空白会话，而是直接报错
+    if (enableSameEnvNoOtherScenario && isEnvA && last?.role === "user" && lastText.includes("USE_ASK_PEER_SAME_ENV_NONE")) {
+      return fauxAssistantMessage(
+        [fauxToolCall("ask_peer", { targetEnv: "env_a", question: "SHOULD_FAIL_NO_OTHER" })],
+        { stopReason: "toolUse" },
+      );
+    }
+    if (enableSameEnvNoOtherScenario && isEnvA && last?.role === "toolResult") {
+      return fauxAssistantMessage(`SAME_ENV_NONE_ERR: ${lastText}`);
+    }
+    // 同环境两会话互问：发起方（收到 USE_ASK_PEER_SAME_ENV）与对端（收到 PING_SAME_ENV）都在 env_a
+    if (enableSameEnvAskScenario && isEnvA && last?.role === "user" && lastText.includes("USE_ASK_PEER_SAME_ENV")) {
+      return fauxAssistantMessage(
+        [fauxToolCall("ask_peer", { targetConversationId: askPeerSameEnvTargetConvId, question: "PING_SAME_ENV" })],
+        { stopReason: "toolUse" },
+      );
+    }
+    if (enableSameEnvAskScenario && isEnvA && last?.role === "user" && lastText.includes("PING_SAME_ENV")) {
+      return fauxAssistantMessage("PONG_FROM_A2");
+    }
+    if (enableSameEnvAskScenario && isEnvA && last?.role === "toolResult") {
+      return fauxAssistantMessage(`A_SAME_RESUMED_WITH: ${lastText}`);
     }
 
     const who = isEnvA ? "env_a" : isEnvB ? "env_b" : "unknown";
@@ -356,6 +382,60 @@ try {
   assert.equal(asksSnap.toConversationId, Number(convB.id));
   assert.ok(asksSnap.answer.includes("PONG_FROM_B"));
   enableAskPeerScenario = false;
+
+  // ── 5b. 同环境不同会话互问（按会话粒度，不按环境拦截）────────────────────
+  const { askPeer } = await import("../src/tasks/ask-peer.mjs");
+  const selfAsk = await askPeer(
+    { harness, index, cfg: loadedCfg, models, ctx: CONTEXT },
+    { fromEnv: "env_a", toEnv: "env_a", fromConversationId: Number(convA), toConversationId: Number(convA), question: "self?" },
+  );
+  assert.equal(selfAsk.ok, false, "不能向自己所在会话提问");
+  assert.match(selfAsk.error, /自己/);
+
+  // 此时 env_a 只有 convA 一条会话：只传 targetEnv 必须直接报错，不能自动新建空白会话
+  const countBefore = index.forEnv("env_a").length;
+  assert.equal(countBefore, 1);
+  enableSameEnvNoOtherScenario = true;
+  await api("POST", `/api/conversations/${convA}/messages`, { content: "USE_ASK_PEER_SAME_ENV_NONE" });
+  await waitUntil(
+    () =>
+      wsMsgs.some(
+        (m) =>
+          m.channel === `conv:${convA}` &&
+          m.data?.entries?.some(
+            (e) => e.kind === "assistant" && (e.text ?? "").includes("SAME_ENV_NONE_ERR:") && (e.text ?? "").includes("没有其他会话"),
+          ),
+      ),
+    { timeoutMs: 20_000, label: "same-env ask_peer without other session fails cleanly" },
+  );
+  assert.equal(index.forEnv("env_a").length, 1, "同环境无其他会话时不得静默新建会话");
+  enableSameEnvNoOtherScenario = false;
+
+  const convA2 = await createEnvConversation(harness, index, {
+    env: "env_a", cwd: dirA, model: { provider: "faux", modelId: faux.models[0].id }, title: "A2",
+  });
+  askPeerSameEnvTargetConvId = Number(convA2.id);
+  enableSameEnvAskScenario = true;
+  await api("POST", `/api/conversations/${convA}/messages`, { content: "USE_ASK_PEER_SAME_ENV" });
+  await waitUntil(
+    () =>
+      wsMsgs.some(
+        (m) =>
+        m.channel === `conv:${convA}` &&
+          m.data?.entries?.some(
+            (e) => e.kind === "assistant" && (e.text ?? "").includes("A_SAME_RESUMED_WITH:") && (e.text ?? "").includes("PONG_FROM_A2"),
+          ),
+      ),
+    { timeoutMs: 20_000, label: "same-env ask_peer park & wake" },
+  );
+  const sameEnvAsk = await waitUntil(async () => {
+    const snap = await harness.snapshot(AsksDoc, CONTEXT);
+    return Object.values(snap?.items ?? {}).find((a) => a.status === "answered" && a.toConversationId === Number(convA2.id)) ?? null;
+  }, { label: "same-env ask recorded in AsksDoc" });
+  assert.equal(sameEnvAsk.fromEnv, "env_a");
+  assert.equal(sameEnvAsk.toEnv, "env_a");
+  assert.equal(sameEnvAsk.fromConversationId, Number(convA));
+  enableSameEnvAskScenario = false;
 
   // ── 6. 条目分页拉取 ──────────────────────────────────────────────────────
   const convSnap = await waitUntil(() => {

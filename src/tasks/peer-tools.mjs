@@ -23,19 +23,23 @@ export function createPeerToolsExtension({ cfg, getHarness, getIndex, getModels 
     if (names.length === 0) return undefined;
 
     const index = getIndex?.();
-    const myEnv = index?.get(Number(input.conversationId))?.env;
+    const myId = Number(input.conversationId);
+    const myRec = index?.get(myId);
+    const myEnv = myRec?.env;
     const lines = [
       "You are running inside pi-foreman, a multi-environment coding console.",
-      myEnv ? `Your current environment name is "${myEnv}".` : "",
+      myEnv ? `Your current session is #${myId}${myRec?.title ? ` ("${myRec.title}")` : ""} in environment "${myEnv}".` : "",
       "Available environments you can collaborate with via `ask_peer` (when enabled).",
-      "Pass targetConversationId to address one specific session (e.g. when the user writes @name); otherwise the newest session of that environment answers.",
+      "Pass targetConversationId to address one specific session (e.g. when the user writes @name); otherwise the newest other session of that environment answers.",
       ...names.map((n) => {
         const e = envs[n];
         const h = cfg.hosts?.[e.host];
         const kind = `${h?.type ?? "ssh"}-${e.runtime ?? (e.container ? "docker" : "host")}`;
         const desc = e.description ? ` — ${e.description}` : "";
         const sessions = index?.forEnv(n) ?? [];
-        const roster = sessions.length ? `\n    sessions: ${sessions.map((c) => `#${c.conversationId} "${c.title}"`).join(", ")}` : "";
+        const roster = sessions.length
+          ? `\n    sessions: ${sessions.map((c) => `#${c.conversationId} "${c.title}"${c.conversationId === myId ? " (self)" : ""}`).join(", ")}`
+          : "";
         return `- ${n} (${kind}${e.container ? `, container=${e.container}` : ""}, cwd=${e.cwd ?? "/"})${desc}${roster}`;
       }),
     ].filter(Boolean);
@@ -48,7 +52,8 @@ export function createPeerToolsExtension({ cfg, getHarness, getIndex, getModels 
     parameters: obj({}),
     execute: async (_args, api) => {
       const index = getIndex?.();
-      const myRec = index?.get(Number(api.conversationId));
+      const myId = Number(api.conversationId);
+      const myRec = index?.get(myId);
       const items = Object.entries(cfg.environments ?? {}).map(([name, e]) => {
         const h = cfg.hosts?.[e.host];
         const convs = index ? index.forEnv(name) : [];
@@ -61,7 +66,12 @@ export function createPeerToolsExtension({ cfg, getHarness, getIndex, getModels 
           container: e.container ?? null,
           cwd: e.cwd ?? null,
           description: e.description ?? null,
-          activeConversations: convs.map((c) => ({ conversationId: c.conversationId, title: c.title, cwd: c.cwd })),
+          activeConversations: convs.map((c) => ({
+            conversationId: c.conversationId,
+            title: c.title,
+            cwd: c.cwd,
+            isSelf: c.conversationId === myId,
+          })),
         };
       });
       return { output: [{ type: "text", text: JSON.stringify(items, null, 2) }] };
@@ -71,7 +81,7 @@ export function createPeerToolsExtension({ cfg, getHarness, getIndex, getModels 
   const askPeerTool = defineTool({
     name: "ask_peer",
     description:
-      "Ask another environment's agent a question (e.g., compare environment versions, inspect container files/logs, verify builds) and wait for its reply.",
+      "Ask another session's agent a question (another environment, or another session in the same environment) and wait for its reply.",
     parameters: obj({
       targetEnv: opt(str({ description: "Target environment name (see list_envs). Optional when targetConversationId is given." })),
       targetConversationId: opt(int({ description: "Exact target session id, e.g. the conversationId behind an @name the user mentioned" })),
@@ -80,10 +90,10 @@ export function createPeerToolsExtension({ cfg, getHarness, getIndex, getModels 
     }),
     replay: "safe",
     execute: async (args, api, context) => {
-      const targetLabel = args.targetEnv ?? `会话 #${args.targetConversationId}`;
+      const cp = api.checkpoint;
+      const targetLabel = cp?.targetLabel ?? args.targetEnv ?? `会话 #${args.targetConversationId}`;
       // 1. 已经被信号唤醒：读取对端答复
       const wokeSignal = signalValue(await api.readSignal(SubmissionSettled, "answered", context));
-      const cp = api.checkpoint;
       if (wokeSignal !== undefined) {
         const view = projectSubmission(wokeSignal);
         const elapsedMs = cp?.askedAt ? api.now() - cp.askedAt : undefined;
@@ -105,7 +115,11 @@ export function createPeerToolsExtension({ cfg, getHarness, getIndex, getModels 
         }
         return {
           output: [{ type: "text", text: `[Reply from ${targetLabel}]\n${answer}` }],
-          details: { targetEnv: targetLabel, targetConversationId: cp?.targetConversationId, elapsedMs },
+          details: {
+            targetEnv: cp?.targetEnv ?? args.targetEnv ?? targetLabel,
+            targetConversationId: cp?.targetConversationId,
+            elapsedMs,
+          },
         };
       }
 
@@ -124,7 +138,11 @@ export function createPeerToolsExtension({ cfg, getHarness, getIndex, getModels 
       }
 
       const index = getIndex?.();
-      // 目标：优先按会话 id 精确投递，否则按环境挑最新会话（必要时新建）
+      const myId = Number(api.conversationId);
+      const myRec = index?.get(myId);
+      const fromEnv = myRec?.env ?? "unknown";
+
+      // 目标：优先按会话 id 精确投递，否则按环境挑最新会话（跨环境允许自动新建；同环境不新建空白会话）
       let targetEnv = args.targetEnv;
       let target;
       if (args.targetConversationId !== undefined) {
@@ -148,47 +166,59 @@ export function createPeerToolsExtension({ cfg, getHarness, getIndex, getModels 
           };
         }
         const { resolveOrCreateEnvConversation } = await import("./ask-peer.mjs");
+        const allowCreate = targetEnv !== fromEnv;
         target = await resolveOrCreateEnvConversation(
           { harness: getHarness(), index, cfg, models: getModels?.(), ctx: context },
           targetEnv,
           undefined,
+          myId, // 同环境时跳过自己
+          { allowCreate },
         );
         if (!target) {
-          return { output: [{ type: "text", text: `无法为环境 ${targetEnv} 创建会话（请先登录并设置默认模型）` }], isError: true };
+          const msg = allowCreate
+            ? `无法为环境 ${targetEnv} 创建会话（请先登录并设置默认模型）`
+            : `当前环境 "${targetEnv}" 没有其他会话可供提问，请先新建会话或指定 targetConversationId`;
+          return { output: [{ type: "text", text: msg }], isError: true };
         }
       }
 
-      const myRec = index?.get(Number(api.conversationId));
-      const fromEnv = myRec?.env ?? "unknown";
-      if (fromEnv === targetEnv) {
-        return { output: [{ type: "text", text: `不能向当前所在环境 "${targetEnv}" 发起跨环境提问` }], isError: true };
+      const targetConvId = Number(target.conversationId);
+      if (targetConvId === myId) {
+        return { output: [{ type: "text", text: "不能向当前会话自己发起提问" }], isError: true };
       }
 
-      // 防环 + 限深：扫描当前是否已有向我们发起并正在等待的 ask，避免 A->B->A 死锁
+      // 防环 + 限深：扫描当前是否已有向我们发起并正在等待的 ask，避免 A->B->A 死锁（按会话 id 判环，同环境亦可互问）
       const maxDepth = cfg.peer?.maxDepth ?? 2;
       const asksSnap = await api.snapshot(AsksDoc, context);
       const activeAsks = Object.values(asksSnap?.items ?? {}).filter((a) => a.status === "waiting");
-      const chainDepth = computeChainDepth(activeAsks, Number(api.conversationId));
+      const chainDepth = computeChainDepth(activeAsks, myId);
       if (chainDepth >= maxDepth) {
-        return { output: [{ type: "text", text: `已达到跨环境嵌套调用深度上限 (${maxDepth})，请直接汇总已知信息或请用户介入` }], isError: true };
+        return { output: [{ type: "text", text: `已达到嵌套调用深度上限 (${maxDepth})，请直接汇总已知信息或请用户介入` }], isError: true };
       }
-      if (wouldCycle(activeAsks, Number(api.conversationId), targetEnv)) {
-        return { output: [{ type: "text", text: `检测到跨环境调用环路（${targetEnv} 正在等待当前会话的答复），已拒绝` }], isError: true };
+      if (wouldCycle(activeAsks, myId, targetConvId)) {
+        return { output: [{ type: "text", text: `检测到调用环路（会话 #${targetConvId} 正在等待当前会话的答复），已拒绝` }], isError: true };
       }
 
       const askId = await api.memo("ask.id", randomUUID(), context);
       const askedAt = await api.memo("ask.at", api.now(), context);
       const timeoutMs = (args.timeoutSec ?? 300) * 1000;
 
-      const handle = await api.conversation(target.conversationId, context);
+      const handle = await api.conversation(targetConvId, context);
       if (!handle) {
-        return { output: [{ type: "text", text: `找不到目标会话 ${target.conversationId}` }], isError: true };
+        return { output: [{ type: "text", text: `找不到目标会话 ${targetConvId}` }], isError: true };
       }
+
+      const fromLabel = myRec?.title
+        ? `会话 #${myId} "${myRec.title}"（环境 ${fromEnv}）`
+        : `会话 #${myId}（环境 ${fromEnv}）`;
+      const resolvedTargetLabel = target.rec?.title
+        ? `${target.rec.title} (#${targetConvId}, ${targetEnv})`
+        : `${targetEnv} (#${targetConvId})`;
 
       await api.commit(async (tx) => {
         await handle.admit(tx, {
           type: "input",
-          content: `[来自环境 ${fromEnv} 的 Agent 提问]\n\n${args.question}`,
+          content: `[来自 ${fromLabel} 的 Agent 提问]\n\n${args.question}`,
           requestId: `foreman.ask_peer_tool:${api.taskId}`,
           notify: { taskId: api.taskId, key: "answered" },
         });
@@ -200,8 +230,8 @@ export function createPeerToolsExtension({ cfg, getHarness, getIndex, getModels 
           status: "waiting",
           fromEnv,
           toEnv: targetEnv,
-          fromConversationId: Number(api.conversationId),
-          toConversationId: target.conversationId,
+          fromConversationId: myId,
+          toConversationId: targetConvId,
           taskId: Number(api.taskId),
           question: truncate(args.question, 2000),
           createdAt: askedAt,
@@ -214,7 +244,13 @@ export function createPeerToolsExtension({ cfg, getHarness, getIndex, getModels 
         kind: "sleep",
         signals: [SubmissionSettled.key("answered")],
         until: askedAt + timeoutMs,
-        checkpoint: { askId, askedAt, targetConversationId: target.conversationId },
+        checkpoint: {
+          askId,
+          askedAt,
+          targetConversationId: targetConvId,
+          targetEnv,
+          targetLabel: resolvedTargetLabel,
+        },
       };
     },
   });
@@ -226,29 +262,34 @@ export function createPeerToolsExtension({ cfg, getHarness, getIndex, getModels 
   });
 }
 
-function computeChainDepth(activeAsks, currentConvId) {
-  let depth = 0;
-  let cursor = currentConvId;
-  const seen = new Set();
-  while (cursor && !seen.has(cursor)) {
-    seen.add(cursor);
-    const parent = activeAsks.find((a) => a.toConversationId === cursor);
-    if (!parent?.fromConversationId) break;
-    depth++;
-    cursor = parent.fromConversationId;
+export function computeChainDepth(activeAsks, currentConvId, path = new Set()) {
+  if (!currentConvId || path.has(currentConvId)) return 0;
+  path.add(currentConvId);
+  let max = 0;
+  for (const parent of activeAsks) {
+    if (parent.toConversationId === currentConvId && parent.fromConversationId) {
+      const depth = 1 + computeChainDepth(activeAsks, parent.fromConversationId, path);
+      if (depth > max) max = depth;
+    }
   }
-  return depth;
+  path.delete(currentConvId);
+  return max;
 }
 
-function wouldCycle(activeAsks, currentConvId, targetEnv) {
-  let cursor = currentConvId;
+export function wouldCycle(activeAsks, currentConvId, targetConvId) {
+  const queue = [currentConvId];
   const seen = new Set();
-  while (cursor && !seen.has(cursor)) {
+  while (queue.length > 0) {
+    const cursor = queue.shift();
+    if (!cursor || seen.has(cursor)) continue;
     seen.add(cursor);
-    const parent = activeAsks.find((a) => a.toConversationId === cursor);
-    if (!parent) break;
-    if (parent.fromEnv === targetEnv) return true;
-    cursor = parent.fromConversationId;
+    for (const parent of activeAsks) {
+      if (parent.toConversationId !== cursor) continue;
+      if (parent.fromConversationId === targetConvId) return true;
+      if (parent.fromConversationId && !seen.has(parent.fromConversationId)) {
+        queue.push(parent.fromConversationId);
+      }
+    }
   }
   return false;
 }

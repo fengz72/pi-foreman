@@ -33,6 +33,7 @@
 - `pi-env` 提供：musl 静态 daemon 自动部署 + SHA-256 校验、host-key pinning、懒连接重试、`listFiles`、`watch`（daemon 侧 inotify）、`openTerminal`/`openProcess`
 
 **后果**：绑定 Experimental 的 pi-durable（见 maintenance）；GUI 生态较小（所有成熟 pi GUI 都在 Stack A）。
+> 补充：后续为了复用 Pi 官方 `DefaultPackageManager` 扩展发现与 `pi-ai-extension-view` alias，额外引入了 `@earendil-works/pi-coding-agent` 依赖，但会话与任务运行时仍完全留在 `pi-durable`（未切到 Stack A）。
 
 ---
 
@@ -290,8 +291,8 @@ park 等 B 回答，答案作为 tool result 回到 A。`ask_peer` 新增 `targe
 - 做成按钮 / 弹窗：用户要的只是"在 A 的会话里提一句问 B 的话"。
 
 **后果**：
-- "命名即注册"：只有 `/name` 显式命名过、未归档、不是自己的会话才能被 @；重名用 `@环境/名字`。
-- 不能 @ 同一环境里的会话（`ask_peer` 只跨环境），composer 会直接提示。
+- "命名即注册"：只有 `/name` 显式命名过、未归档、不是自己的会话才能被 @；允许自由重名，采用渐进消歧（全局唯一 `@名字`、跨环境重名 `@环境/名字`、同环境重名 `@名字#id`），候选列表展示所属目录且无其他可 @ 会话时不挂载 `@` 弹层。
+- 可以 @ 任何其他已命名会话（包括同环境下的其他会话）；`ask_peer` 按会话粒度拦截：不能问自己、按会话 id 判环（支持多路扇入图遍历），同环境按环境挑默认目标时跳过自己且不自动新建空白会话（无其他会话直接报错）。
 - 人工放行能力暂时没有（`requireApproval` 默认就是 false）；需要时做成 `/approve` 命令，挂回 `beforeTool` 门。
 
 ---

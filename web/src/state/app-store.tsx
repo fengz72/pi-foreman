@@ -461,7 +461,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
 
   // ── 会话与标签 ───────────────────────────────────────────────────────────
   const [extraConvs, setExtraConvs] = useState<ConversationMeta[]>([]);
-  const [convOverrides, setConvOverrides] = useState<Record<number, { archived?: boolean; deleted?: true }>>({});
+  const [convOverrides, setConvOverrides] = useState<
+    Record<number, { archived?: boolean; deleted?: true; title?: string; named?: boolean }>
+  >({});
   const allConversations = useMemo<ConversationMeta[]>(() => {
     const base = bootstrap?.conversations ?? [];
     const known = new Set(base.map((c) => c.conversationId));
@@ -469,7 +471,13 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       .filter((c) => !convOverrides[c.conversationId]?.deleted)
       .map((c) => {
         const ov = convOverrides[c.conversationId];
-        return ov?.archived !== undefined ? { ...c, archived: ov.archived } : c;
+        if (!ov) return c;
+        return {
+          ...c,
+          ...(ov.archived !== undefined ? { archived: ov.archived } : {}),
+          ...(ov.title !== undefined ? { title: ov.title } : {}),
+          ...(ov.named !== undefined ? { named: ov.named } : {}),
+        };
       });
   }, [bootstrap, extraConvs, convOverrides]);
   const conversations = useMemo(
@@ -544,7 +552,11 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     const clean = title.trim();
     if (!clean) return;
     await api.renameConversation(conversationId, clean);
-    setExtraConvs((prev) => prev.map((c) => (c.conversationId === conversationId ? { ...c, title: clean } : c)));
+    setExtraConvs((prev) => prev.map((c) => (c.conversationId === conversationId ? { ...c, title: clean, named: true } : c)));
+    setConvOverrides((prev) => ({
+      ...prev,
+      [conversationId]: { ...prev[conversationId], title: clean, named: true },
+    }));
     reloadBootstrap();
   }, [reloadBootstrap]);
 
@@ -593,6 +605,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           env: created.env,
           cwd: created.cwd ?? undefined,
           title: created.title,
+          ...(created.named ? { named: true } : {}),
           createdAt: Date.now(),
         }]);
         openConversation({ conversationId: created.conversationId, env: created.env, cwd: created.cwd ?? undefined });

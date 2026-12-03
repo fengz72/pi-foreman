@@ -45,11 +45,12 @@
     "envs": "node --disable-warning=ExperimentalWarning src/cli.mjs envs",
     "login": "node --disable-warning=ExperimentalWarning src/cli.mjs login",
     "start": "node --disable-warning=ExperimentalWarning src/cli.mjs serve",
-    "test": "node --disable-warning=ExperimentalWarning test/env-config.mjs && node --disable-warning=ExperimentalWarning test/v2-e2e.mjs"
+    "test": "node --disable-warning=ExperimentalWarning test/unit-regressions.mjs && node --disable-warning=ExperimentalWarning test/env-config.mjs && node --disable-warning=ExperimentalWarning test/v2-e2e.mjs"
   },
   "dependencies": {
     "@earendil-works/chord": "^1.6.1",
     "@earendil-works/pi-ai": "^1.6.1",
+    "@earendil-works/pi-coding-agent": "^1.6.1",
     "@earendil-works/pi-durable": "^1.6.1",
     "@earendil-works/pi-env": "^1.6.1",
     "@earendil-works/pi-schema": "^1.6.1",

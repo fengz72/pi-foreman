@@ -5,7 +5,7 @@
  *   - ThinkingPickerDialog (/thinking)
  *   - ResumePickerDialog (/resume)
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   BrainIcon, CheckIcon, CpuIcon, EyeIcon, KeyRoundIcon, LoaderIcon,
   LogOutIcon, RefreshCwIcon, SearchIcon, SparklesIcon,
@@ -21,6 +21,14 @@ import { THINKING_LEVELS } from "@/chat/slash-commands";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { TextInput } from "@/components/ui/field";
+
+function useScrollCursor(listRef: RefObject<HTMLUListElement | null>, cursor: number, open: boolean) {
+  useEffect(() => {
+    if (!open) return;
+    const item = listRef.current?.children[cursor];
+    if (item instanceof HTMLElement) item.scrollIntoView({ block: "nearest" });
+  }, [listRef, cursor, open]);
+}
 
 // ── 1. /login：原生交互登录（支持第三方扩展与全部内置 Provider）────
 
@@ -40,6 +48,7 @@ export function LoginDialog() {
 
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
+  const listRef = useRef<HTMLUListElement>(null);
   const [loginId, setLoginId] = useState<string | null>(null);
   const [activeProvider, setActiveProvider] = useState<ProviderAuthView | null>(null);
   const [prompt, setPrompt] = useState<AuthPrompt | null>(null);
@@ -64,6 +73,7 @@ export function LoginDialog() {
       (p.extension ?? "").toLowerCase().includes(q),
     );
   }, [providers, query]);
+  useScrollCursor(listRef, cursor, open && !activeProvider);
 
   useEffect(() => {
     if (!open) return;
@@ -205,7 +215,7 @@ export function LoginDialog() {
               </Button>
             </div>
 
-            <ul className="border-line pg-scroll-y divide-line max-h-72 divide-y overflow-y-auto rounded-md border">
+            <ul ref={listRef} className="border-line pg-scroll-y divide-line max-h-72 divide-y overflow-y-auto rounded-md border">
               {filtered.map((p, idx) => (
                 <li
                   key={p.id}
@@ -329,6 +339,7 @@ export function ModelPickerDialog() {
 
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
+  const listRef = useRef<HTMLUListElement>(null);
   const [busy, setBusy] = useState(false);
 
   const list = models?.models ?? [];
@@ -340,6 +351,7 @@ export function ModelPickerDialog() {
       m.name.toLowerCase().includes(q),
     );
   }, [list, query]);
+  useScrollCursor(listRef, cursor, open);
 
   useEffect(() => {
     if (open) { setQuery(""); setCursor(0); }
@@ -400,7 +412,7 @@ export function ModelPickerDialog() {
             </Button>
           </div>
 
-          <ul className="border-line pg-scroll-y divide-line max-h-80 divide-y overflow-y-auto rounded-md border">
+          <ul ref={listRef} className="border-line pg-scroll-y divide-line max-h-80 divide-y overflow-y-auto rounded-md border">
             {filtered.map((m, idx) => {
               const active = m.provider === currentProvider && m.id === currentModelId;
               return (
@@ -525,6 +537,7 @@ export function ResumePickerDialog() {
   const open = activePicker === "resume";
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
+  const listRef = useRef<HTMLUListElement>(null);
 
   const sorted = useMemo(
     () => [...conversations].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)),
@@ -540,6 +553,7 @@ export function ResumePickerDialog() {
       (c.cwd ?? "").toLowerCase().includes(q),
     );
   }, [sorted, query]);
+  useScrollCursor(listRef, cursor, open);
 
   useEffect(() => {
     if (open) { setQuery(""); setCursor(0); }
@@ -576,7 +590,7 @@ export function ResumePickerDialog() {
           placeholder="搜索会话 #id、环境名、标题或目录…"
           className="text-[12px]"
         />
-        <ul className="border-line pg-scroll-y divide-line max-h-72 divide-y overflow-y-auto rounded-md border">
+        <ul ref={listRef} className="border-line pg-scroll-y divide-line max-h-72 divide-y overflow-y-auto rounded-md border">
           {filtered.map((c, idx) => (
             <li
               key={c.conversationId}

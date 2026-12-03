@@ -419,6 +419,7 @@ export interface ConversationMeta {
   env: string;
   cwd?: string;
   title?: string;
+  named?: boolean;
   createdAt?: number;
   archived?: boolean;
 }
@@ -442,6 +443,7 @@ export interface CreateConversationResponse {
   env: string;
   cwd: string | null;
   title: string;
+  named?: boolean;
 }
 
 export interface SubmitResponse {

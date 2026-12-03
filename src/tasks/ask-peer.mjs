@@ -107,8 +107,8 @@ export const PeerExtension = defineExtension({ name: EXTENSION_NAME, tasks: [Ask
 
 export const entryText = entryToText;
 
-/** 解析或按需创建环境会话 */
-export async function resolveOrCreateEnvConversation({ harness, index, cfg, models, ctx }, envName, explicitConvId) {
+/** 解析或按需创建环境会话；excludeConvId 用于排除发起方自己（同环境按环境挑会话时不能选中自己） */
+export async function resolveOrCreateEnvConversation({ harness, index, cfg, models, ctx }, envName, explicitConvId, excludeConvId, { allowCreate = true } = {}) {
   if (explicitConvId !== undefined && explicitConvId !== null) {
     const rec = index.get(Number(explicitConvId));
     if (rec && rec.env === envName) {
@@ -116,12 +116,12 @@ export async function resolveOrCreateEnvConversation({ harness, index, cfg, mode
       if (conv) return { conversationId: Number(conv.id), rec };
     }
   }
-  const existing = pickConversation(index, envName);
+  const existing = pickConversation(index, envName, excludeConvId);
   if (existing) {
     const conv = await harness.conversation(existing.conversationId, ctx);
     if (conv) return { conversationId: Number(conv.id), rec: existing };
   }
-  if (!cfg?.environments?.[envName]) return null;
+  if (!allowCreate || !cfg?.environments?.[envName]) return null;
   const { createEnvConversation } = await import("../harness.mjs");
   const { resolveDefaultModel } = await import("../providers.mjs");
   const model = models ? await resolveDefaultModel(models, cfg) : cfg.defaultModel;
@@ -140,17 +140,17 @@ export async function askPeer({ harness, index, cfg, models, ctx }, {
   fromEnv, toEnv, fromConversationId, toConversationId, question, timeoutMs = 600_000, note, onPhase, autoCreate = false,
 }) {
   const t0 = Date.now();
-  if (fromEnv === toEnv) return { ok: false, taskId: 0, peerEnv: toEnv, error: "不能问自己所在的环境", elapsedMs: 0 };
 
   const from = autoCreate
     ? await resolveOrCreateEnvConversation({ harness, index, cfg, models, ctx }, fromEnv, fromConversationId)
     : (fromConversationId ? { conversationId: Number(fromConversationId), rec: index.get(fromConversationId) } : pickConversation(index, fromEnv));
   const to = autoCreate
-    ? await resolveOrCreateEnvConversation({ harness, index, cfg, models, ctx }, toEnv, toConversationId)
-    : (toConversationId ? { conversationId: Number(toConversationId), rec: index.get(toConversationId) } : pickConversation(index, toEnv));
+    ? await resolveOrCreateEnvConversation({ harness, index, cfg, models, ctx }, toEnv, toConversationId, from?.conversationId, { allowCreate: fromEnv !== toEnv })
+    : (toConversationId ? { conversationId: Number(toConversationId), rec: index.get(toConversationId) } : pickConversation(index, toEnv, from?.conversationId));
 
   if (!from) return { ok: false, taskId: 0, peerEnv: toEnv, error: `环境 ${fromEnv} 没有可用会话`, elapsedMs: 0 };
-  if (!to) return { ok: false, taskId: 0, peerEnv: toEnv, error: `环境 ${toEnv} 没有可用会话`, elapsedMs: 0 };
+  if (!to) return { ok: false, taskId: 0, peerEnv: toEnv, error: fromEnv === toEnv ? `环境 ${toEnv} 没有其他可用会话` : `环境 ${toEnv} 没有可用会话`, elapsedMs: 0 };
+  if (to.conversationId === from.conversationId) return { ok: false, taskId: 0, peerEnv: toEnv, error: "不能向自己所在的会话提问", elapsedMs: 0 };
 
   const input = {
     peerEnv: toEnv,
@@ -194,8 +194,8 @@ export async function askPeer({ harness, index, cfg, models, ctx }, {
   };
 }
 
-function pickConversation(index, envName) {
-  const all = index.forEnv(envName);
+function pickConversation(index, envName, excludeConvId) {
+  const all = index.forEnv(envName).filter((c) => c.conversationId !== excludeConvId);
   if (all.length === 0) return undefined;
   return all.reduce((a, b) => ((b.createdAt ?? 0) > (a.createdAt ?? 0) ? b : a));
 }

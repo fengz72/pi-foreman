@@ -321,6 +321,7 @@ export async function startServer(deps) {
             cwd: c.cwd,
             title: c.title,
             createdAt: c.createdAt,
+            ...(c.named ? { named: true } : {}),
             ...(c.archived ? { archived: true } : {}),
           })),
           envStatus: envSnapshot(),
@@ -759,19 +760,24 @@ export async function startServer(deps) {
           ? body.model
           : (ws?.model?.provider && ws?.model?.modelId ? ws.model : await resolveDefaultModel(currentModels, cfg));
         const thinkingLevel = body.thinkingLevel ?? ws?.thinkingLevel;
+        const explicitTitle = typeof body.title === "string" ? body.title.trim() : "";
+        const named = Boolean(explicitTitle && explicitTitle !== envName && !explicitTitle.startsWith(`${envName}:`));
+        const title = explicitTitle || `${envName}`;
         const created = await deps.createConversationFn({ harness, index, ctx }, {
           env: envName,
           cwd,
           model: requestedModel,
           thinkingLevel,
-          title: body.title ?? `${envName}`,
+          title,
+          named,
         });
         void probeEnv(envName);
         return json(res, 200, {
           conversationId: Number(created.id),
           env: envName,
           cwd: cwd ?? null,
-          title: body.title ?? `${envName}`,
+          title,
+          ...(named ? { named: true } : {}),
         });
       }
 
@@ -780,7 +786,13 @@ export async function startServer(deps) {
         const convId = Number(convItemMatch[1]);
         const body = await readBody(req);
         const patch = {};
-        if (typeof body.title === "string") patch.title = body.title.trim();
+        if (typeof body.title === "string") {
+          const clean = body.title.trim();
+          if (clean) {
+            patch.title = clean;
+            patch.named = true;
+          }
+        }
         if (typeof body.archived === "boolean") patch.archived = body.archived;
         const updated = await index.patch(convId, patch);
         if (!updated) return json(res, 404, { error: `会话 ${convId} 不存在` });
@@ -819,14 +831,14 @@ export async function startServer(deps) {
         if (!conv) return json(res, 404, { error: `会话 ${convId} 不存在` });
         const body = await readBody(req);
         if (!body.content || typeof body.content !== "string") return json(res, 400, { error: "content 必填" });
-        // 自动起名：标题还是默认的环境名（或 ask-xxx）时，用第一条消息的首行当标题，侧栏才可读
+        // 自动起名：标题还是默认的环境名（或 ask-xxx）时，用第一条消息的首行当标题，侧栏才可读（不标 named，不进入 @ 列表）
         let autoTitle;
         const rec = index.get(convId);
-        if (rec && isDefaultTitle(rec)) {
+        if (rec && !rec.named && isDefaultTitle(rec)) {
           const first = body.content.split("\n").map((l) => l.trim()).find(Boolean);
           if (first) {
             autoTitle = first.length > 40 ? `${first.slice(0, 40)}…` : first;
-            await index.patch(convId, { title: autoTitle });
+            await index.patch(convId, { title: autoTitle, named: false });
           }
         }
         const sub = await conv.submit({ type: "input", content: body.content }, ctx);

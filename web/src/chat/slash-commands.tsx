@@ -204,6 +204,10 @@ export function useSlashCommands(
 
           case "name": {
             if (needArgs("<会话标题>")) return;
+            if (/[\s@，。；：！？、]/.test(args)) {
+              a.notify({ tone: "warn", title: "无效的会话名", detail: "会话名不能包含空格、@ 或中文标点" });
+              return;
+            }
             await a.renameConversationTitle(conversationId, args);
             a.notify({ tone: "ok", title: `会话已命名为 ${args}`, detail: "现在可以在别的会话里用 @" + args + " 向它提问" });
             return;
@@ -301,7 +305,7 @@ export function useSlashCommands(
               a.notify({ tone: "warn", title: "/ask 缺少问题", detail: "用法：/ask @名字 <问题>" });
               return;
             }
-            const expanded = expandMentions(`@${token} ${question}`, mentionableSessions(a.conversations, conversationId), envName);
+            const expanded = expandMentions(`@${token} ${question}`, mentionableSessions(a.conversations, conversationId));
             if (!expanded.ok) {
               a.notify({ tone: "warn", title: "无法解析 @会话", detail: expanded.error });
               return;
