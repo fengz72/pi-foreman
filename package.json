@@ -55,7 +55,7 @@
     "@earendil-works/pi-schema": "^1.6.1",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "jiti": "^2.7.0",
-    "pi-cannbot": "^0.1.6",
+    "pi-cannbot": "^0.1.7",
     "undici": "^8.13.1",
     "ws": "^8.23.0",
     "zod": "^4.6.7"
