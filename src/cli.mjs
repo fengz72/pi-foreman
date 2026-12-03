@@ -12,6 +12,7 @@
  *   foreman deploy <name>          部署 daemon 到环境（支持 local-docker / ssh-host / ssh-docker）
  *   foreman ask <from> <to> "<问题>" [--timeout 秒] [--new]
  *   foreman serve [--port 8788] [--host 127.0.0.1]
+ *   foreman mcp [--url http://127.0.0.1:8788]   stdio ↔ HTTP 无状态 MCP 代理（stdout 只输出 JSON-RPC）
  *   foreman conversations          列出已登记会话
  */
 if (!process.env.PI_FOREMAN_DEBUG) {
@@ -44,6 +45,13 @@ const check = (pass, okMsg, failMsg) => { pass ? ok(okMsg) : (bad(failMsg), fail
 
 const { dataDir, loadConfig, paths: dataPaths, saveConfig, sshTargetFor } = await import("./config.mjs");
 
+// `foreman mcp` 只是 stdio ↔ HTTP 的 JSON-RPC 代理：不读本地配置、不启动 EnvManager / Harness，
+// 也绝不向 stdout 打印任何非 JSON-RPC 内容（日志一律走 stderr）。
+if (command === "mcp") {
+  await cmdMcp(rest);
+  process.exit(0);
+}
+
 let dir, cfg;
 try {
   dir = dataDir();
@@ -71,9 +79,10 @@ try {
     case "deploy":        await cmdDeploy(rest[0]); break;
     case "ask":           await cmdAsk(rest); break;
     case "serve":         await cmdServe(rest); break;
+    case "mcp":          break; // 已在加载配置前处理
     case "conversations": await cmdConversations(); break;
     default:
-      console.log(`未知命令: ${command}\n可用: doctor | init | login | logout | models | envs | trust <name> | deploy <name> | ask | serve | conversations`);
+      console.log(`未知命令: ${command}\n可用: doctor | init | login | logout | models | envs | trust <name> | deploy <name> | ask | serve | mcp | conversations`);
       process.exit(2);
   }
 } finally {
@@ -82,6 +91,110 @@ try {
 if (command !== "serve") process.exit(failures > 0 ? 1 : 0);
 
 // ── 命令实现 ────────────────────────────────────────────────────────────────
+
+/**
+ * stdio JSON-RPC ↔ 无状态 Streamable HTTP(/api/mcp) 代理。
+ * - stdin 每行一条 JSON-RPC；stdout 每行一条 JSON-RPC 响应（SSE 的每个 data 帧、JSON 响应都压成单行）。
+ * - notification（无 id）与 202 / 空响应不写 stdout；非 2xx 回标准 JSON-RPC error 帧。
+ * - stdin EOF 后等待进行中的请求全部刷新完再返回。
+ */
+async function cmdMcp(args) {
+  let url;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === "--url") { url = args[++i]; continue; }
+    if (a.startsWith("--url=")) { url = a.slice("--url=".length); continue; }
+  }
+  const baseUrl = String(url || process.env.FOREMAN_URL || "http://127.0.0.1:8788").replace(/\/+$/, "");
+  const endpoint = `${baseUrl}/api/mcp`;
+  const token = process.env.FOREMAN_TOKEN || "";
+  const log = (m) => process.stderr.write(`[foreman mcp] ${m}\n`);
+
+  const writeFrame = (obj) => process.stdout.write(`${JSON.stringify(obj)}\n`);
+  const writeError = (id, message) => {
+    if (id === undefined) return;
+    writeFrame({ jsonrpc: "2.0", id, error: { code: -32000, message: String(message) } });
+  };
+
+  const readSseData = async (body, onData) => {
+    const reader = body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    const emit = (line) => {
+      const s = line.replace(/\r$/, "");
+      if (s === "" || s.startsWith(":") || s.startsWith("event:") || s.startsWith("id:") || s.startsWith("retry:")) return;
+      if (!s.startsWith("data:")) return;
+      const payload = s.slice(5).replace(/^ /, "");
+      if (!payload.trim()) return;
+      let parsed;
+      try { parsed = JSON.parse(payload); } catch { return; }
+      onData(parsed);
+    };
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let nl;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        emit(buf.slice(0, nl));
+        buf = buf.slice(nl + 1);
+      }
+    }
+    if (buf) emit(buf);
+  };
+
+  const handleLine = async (raw) => {
+    let reqObj;
+    try { reqObj = JSON.parse(raw); } catch (e) {
+      log(`忽略非法 JSON 行: ${e.message}`);
+      return;
+    }
+    if (!reqObj || typeof reqObj !== "object" || typeof reqObj.method !== "string") {
+      log("忽略非 JSON-RPC 请求行");
+      return;
+    }
+    const headers = { "Content-Type": "application/json", Accept: "application/json, text/event-stream" };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    let resp;
+    try {
+      resp = await fetch(endpoint, { method: "POST", headers, body: JSON.stringify(reqObj) });
+    } catch (e) {
+      log(`请求失败: ${e.message}`);
+      writeError(reqObj.id, `无法连接 foreman (${endpoint}): ${e.message}`);
+      return;
+    }
+    const ctype = resp.headers.get("content-type") ?? "";
+    if (resp.status === 202) { await resp.arrayBuffer().catch(() => {}); return; }
+    if (!resp.ok) {
+      const text = await resp.text().catch(() => "");
+      let message = `foreman HTTP ${resp.status}`;
+      try { const j = JSON.parse(text); message = j?.error?.message ?? (typeof j?.error === "string" ? j.error : message); }
+      catch { if (text) message = `${message}: ${text.slice(0, 300)}`; }
+      log(`${reqObj.method} → HTTP ${resp.status}: ${message}`);
+      writeError(reqObj.id, message);
+      return;
+    }
+    if (ctype.includes("text/event-stream")) {
+      await readSseData(resp.body, (msg) => writeFrame(msg));
+      return;
+    }
+    const text = await resp.text();
+    if (!text.trim()) return; // notification 的空响应
+    try { writeFrame(JSON.parse(text)); }
+    catch (e) { log(`忽略非 JSON 响应: ${e.message}`); writeError(reqObj.id, `foreman 返回非 JSON 响应: ${text.slice(0, 200)}`); }
+  };
+
+  log(`proxy stdin → ${endpoint}`);
+  const rl = createInterface({ input: process.stdin, terminal: false });
+  let queue = Promise.resolve();
+  rl.on("line", (line) => {
+    const raw = line.trim();
+    if (!raw) return;
+    queue = queue.then(() => handleLine(raw)).catch((e) => log(`处理请求出错: ${e?.message ?? e}`));
+  });
+  await new Promise((resolve) => rl.once("close", resolve));
+  await queue;
+}
 
 async function cmdInit() {
   const file = dataPaths(dir).config;

@@ -45,7 +45,7 @@
     "envs": "node --disable-warning=ExperimentalWarning src/cli.mjs envs",
     "login": "node --disable-warning=ExperimentalWarning src/cli.mjs login",
     "start": "node --disable-warning=ExperimentalWarning src/cli.mjs serve",
-    "test": "node --disable-warning=ExperimentalWarning test/unit-regressions.mjs && node --disable-warning=ExperimentalWarning test/env-config.mjs && node --disable-warning=ExperimentalWarning test/v2-e2e.mjs"
+    "test": "node --disable-warning=ExperimentalWarning test/unit-regressions.mjs && node --disable-warning=ExperimentalWarning test/env-config.mjs && node --disable-warning=ExperimentalWarning test/v2-e2e.mjs && node --disable-warning=ExperimentalWarning test/mcp-p0.mjs"
   },
   "dependencies": {
     "@earendil-works/chord": "^1.6.1",
@@ -54,8 +54,10 @@
     "@earendil-works/pi-durable": "^1.6.1",
     "@earendil-works/pi-env": "^1.6.1",
     "@earendil-works/pi-schema": "^1.6.1",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "jiti": "^2.7.0",
     "undici": "^8.13.1",
-    "ws": "^8.23.0"
+    "ws": "^8.23.0",
+    "zod": "^4.6.7"
   }
 }

@@ -3,15 +3,18 @@
  *
  * - 单连接 WS (/api/ws)：一条连接复用 envs / models / conv:<id> / login:<id> 等，
  *   彻底解决 HTTP/1.1 同源 6 连接上限阻塞问题。
- * - 所有数据读写经 projection.mjs DTO，所有配置/认证/reload 写操作严格限制 loopback。
+ * - 所有数据读写经 projection.mjs DTO，所有配置/认证/reload 写操作默认限制 loopback；
+ *   远程请求携带有效 Bearer FOREMAN_TOKEN 时与本机同等放行。
+ * - /api/mcp：无状态 MCP 入口（Streamable HTTP），loopback 裸访问额外校验 Host/Origin 防 DNS rebinding。
  */
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, normalize, resolve, sep } from "node:path";
 import { WebSocketServer } from "ws";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { Hub } from "./hub.mjs";
+import { handleMcpHttpRequest } from "./mcp.mjs";
 import {
   ENV_NAME_PATTERN, ENV_WRITABLE_FIELDS, HOST_WRITABLE_FIELDS, getEnvWorkspaces, isHostTrusted,
   listSshConfigHosts, loadConfig, normalizeWorkspaceCwd, removeEnvironment, removeHost, removeWorkspace,
@@ -49,6 +52,84 @@ const MIME = {
   ".map": "application/json; charset=utf-8",
 };
 
+// ── 鉴权（纯函数，便于单测）──────────────────────────────────────────────────
+
+export function isLoopbackAddress(addr) {
+  return addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1";
+}
+
+function loopbackHostname(hostname) {
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1" || hostname === "[::1]";
+}
+
+function bearerOk(req, authToken) {
+  if (!authToken) return false;
+  const header = req?.headers?.authorization;
+  if (typeof header !== "string") return false;
+  const m = /^\s*Bearer\s+(.+?)\s*$/i.exec(header);
+  if (!m) return false;
+  const provided = Buffer.from(m[1]);
+  const expected = Buffer.from(authToken);
+  if (provided.length !== expected.length) return false;
+  return timingSafeEqual(provided, expected);
+}
+
+export function isLoopbackHostHeader(hostHeader) {
+  if (typeof hostHeader !== "string" || !hostHeader.trim()) return false;
+  try {
+    return loopbackHostname(new URL(`http://${hostHeader.trim()}`).hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function isLoopbackOriginHeader(originHeader) {
+  if (originHeader === undefined || originHeader === null || originHeader === "") return true;
+  try {
+    return loopbackHostname(new URL(String(originHeader)).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * HTTP 前置鉴权：
+ *   - /api/* 非本机访问必须带有效 Bearer FOREMAN_TOKEN，否则 401；
+ *   - /api/mcp 仅靠 loopback 放行时，还要求 Host 与 Origin 都是本机（防 DNS rebinding），否则 403。
+ */
+export function checkHttpAuth(req, path, authToken) {
+  const local = isLoopbackAddress(req?.socket?.remoteAddress ?? "");
+  const bearer = bearerOk(req, authToken);
+  const requestPath = String(path ?? "");
+  if (!requestPath.startsWith("/api/")) return { ok: true, local, bearer };
+  if (!local && !bearer) {
+    return { ok: false, status: 401, error: "未授权：非本机访问需要 Bearer FOREMAN_TOKEN" };
+  }
+  if (requestPath === "/api/mcp" && !bearer) {
+    if (!isLoopbackHostHeader(req?.headers?.host) || !isLoopbackOriginHeader(req?.headers?.origin)) {
+      return { ok: false, status: 403, error: "拒绝非法 Host/Origin 访问 /api/mcp" };
+    }
+  }
+  return { ok: true, local, bearer };
+}
+
+export function checkWsAuth(req, url, authToken) {
+  const local = isLoopbackAddress(req?.socket?.remoteAddress ?? "");
+  const bearer = bearerOk(req, authToken);
+  let queryTokenOk = false;
+  if (authToken) {
+    const provided = String(url?.searchParams?.get("token") ?? "");
+    const a = Buffer.from(provided);
+    const b = Buffer.from(authToken);
+    queryTokenOk = a.length === b.length && timingSafeEqual(a, b);
+  }
+  if (local && !bearer && req?.headers?.origin !== undefined && !isLoopbackOriginHeader(req.headers.origin)) {
+    return { ok: false, status: 403 };
+  }
+  if (local || bearer || queryTokenOk) return { ok: true, local, bearer };
+  return { ok: false, status: 401 };
+}
+
 /** 会话标题是否还是创建时的默认值（环境名 / env:cwd / CLI 的 ask-xxx） */
 function isDefaultTitle(rec) {
   const t = rec.title;
@@ -71,6 +152,9 @@ export async function startServer(deps) {
   let currentModels = typeof deps.models === "function" ? deps.models() : deps.models;
   let extensionProviders = deps.extensionProviders ?? new Map();
   let prompts = loadPromptTemplates();
+
+  const authToken = String(deps.authToken ?? process.env.FOREMAN_TOKEN ?? "").trim();
+  let serverOrigin = `http://${host}:${port}`;
 
   const hub = new Hub();
   const wss = new WebSocketServer({ noServer: true });
@@ -247,13 +331,18 @@ export async function startServer(deps) {
     });
   }
 
-  const isLoopback = (req) => {
-    const a = req.socket.remoteAddress ?? "";
-    return a === "127.0.0.1" || a === "::1" || a === "::ffff:127.0.0.1";
+  const isLoopback = (req) => isLoopbackAddress(req.socket.remoteAddress ?? "");
+
+  const mcpDeps = {
+    cfg, dir, envs, harness, index,
+    models: () => currentModels,
+    probeEnv,
+    getOrigin: () => serverOrigin,
+    noteEnvFailure,
   };
 
   const denyRemote = (res) => json(res, 403, {
-    error: "写配置、认证登录与重载只允许本机（127.0.0.1）访问。",
+    error: "写配置、认证登录与重载只允许本机（127.0.0.1）或携带有效 FOREMAN_TOKEN 的请求访问。",
   });
 
   // ── WebSocket 订阅处理 ──────────────────────────────────────────────────────
@@ -302,9 +391,23 @@ export async function startServer(deps) {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
     const path = url.pathname;
     try {
+      // ---- 全局前置鉴权 ----
+      const auth = checkHttpAuth(req, path, authToken);
+      if (!auth.ok) return json(res, auth.status, { error: auth.error });
+      // 经 FOREMAN_TOKEN 鉴权的远程请求与本机请求同等具备写权限
+      const canWrite = auth.local || auth.bearer;
+
+      // ---- MCP（无状态 Streamable HTTP）----
+      if (path === "/api/mcp") {
+        const body = req.method === "POST" ? await readBody(req) : undefined;
+        const mcpRes = await handleMcpHttpRequest(req, res, body, mcpDeps);
+        if (mcpRes && mcpRes.status !== null) return json(res, mcpRes.status, mcpRes.body);
+        return;
+      }
+
       // ---- 首屏快照 ----
       if (path === "/api/bootstrap" && req.method === "GET") {
-        const local = isLoopback(req);
+        const local = canWrite;
         const [providers] = await Promise.all([
           listProvidersWithAuth(currentModels, extensionProviders),
         ]);
@@ -355,12 +458,12 @@ export async function startServer(deps) {
       if (path === "/api/auth/providers" && req.method === "GET") {
         return json(res, 200, {
           providers: await listProvidersWithAuth(currentModels, extensionProviders),
-          localOnly: isLoopback(req),
+          localOnly: canWrite,
         });
       }
 
       if (path === "/api/auth/login/start" && req.method === "POST") {
-        if (!isLoopback(req)) return denyRemote(res);
+        if (!canWrite) return denyRemote(res);
         const body = await readBody(req);
         if (!body.providerId) return json(res, 400, { error: "providerId 必填" });
         try {
@@ -373,7 +476,7 @@ export async function startServer(deps) {
 
       const loginReplyMatch = path.match(/^\/api\/auth\/login\/([^/]+)\/reply$/);
       if (loginReplyMatch && req.method === "POST") {
-        if (!isLoopback(req)) return denyRemote(res);
+        if (!canWrite) return denyRemote(res);
         const body = await readBody(req);
         try {
           return json(res, 200, loginManager.reply(decodeURIComponent(loginReplyMatch[1]), body.value ?? ""));
@@ -384,12 +487,12 @@ export async function startServer(deps) {
 
       const loginCancelMatch = path.match(/^\/api\/auth\/login\/([^/]+)\/cancel$/);
       if (loginCancelMatch && req.method === "POST") {
-        if (!isLoopback(req)) return denyRemote(res);
+        if (!canWrite) return denyRemote(res);
         return json(res, 200, loginManager.cancel(decodeURIComponent(loginCancelMatch[1])));
       }
 
       if (path === "/api/auth/logout" && req.method === "POST") {
-        if (!isLoopback(req)) return denyRemote(res);
+        if (!canWrite) return denyRemote(res);
         const body = await readBody(req);
         if (!body.providerId) return json(res, 400, { error: "providerId 必填" });
         await currentModels.logout(String(body.providerId), { signal: AbortSignal.timeout(5000) });
@@ -398,7 +501,7 @@ export async function startServer(deps) {
       }
 
       if (path === "/api/reload" && req.method === "POST") {
-        if (!isLoopback(req)) return denyRemote(res);
+        if (!canWrite) return denyRemote(res);
         const freshCfg = loadConfig(dir);
         cfg.proxy = freshCfg.proxy;
         cfg.ssh = freshCfg.ssh;
@@ -422,7 +525,7 @@ export async function startServer(deps) {
 
       // ---- 主机（Hosts）与容器发现 ----
       if (path === "/api/ssh/config-hosts" && req.method === "GET") {
-        if (!isLoopback(req)) return denyRemote(res);
+        if (!canWrite) return denyRemote(res);
         return json(res, 200, {
           ok: true,
           configFile: cfg.ssh?.configFile ?? "~/.ssh/config",
@@ -431,11 +534,11 @@ export async function startServer(deps) {
       }
 
       if (path === "/api/hosts" && req.method === "GET") {
-        return json(res, 200, { hosts: hostRows(isLoopback(req)), writable: HOST_WRITABLE_FIELDS, localOnly: isLoopback(req) });
+        return json(res, 200, { hosts: hostRows(isLoopback(req)), writable: HOST_WRITABLE_FIELDS, localOnly: canWrite });
       }
 
       if (path === "/api/hosts" && req.method === "POST") {
-        if (!isLoopback(req)) return denyRemote(res);
+        if (!canWrite) return denyRemote(res);
         const body = await readBody(req);
         const name = String(body.name ?? "").trim();
         if (!name || !ENV_NAME_PATTERN.test(name)) {
@@ -453,7 +556,7 @@ export async function startServer(deps) {
 
       const hostDeleteMatch = path.match(/^\/api\/hosts\/([^/]+)$/);
       if (hostDeleteMatch && req.method === "DELETE") {
-        if (!isLoopback(req)) return denyRemote(res);
+        if (!canWrite) return denyRemote(res);
         const name = decodeURIComponent(hostDeleteMatch[1]);
         try {
           const next = removeHost(cfg, name, dir);
@@ -467,7 +570,7 @@ export async function startServer(deps) {
 
       const hostTrustMatch = path.match(/^\/api\/hosts\/([^/]+)\/trust$/);
       if (hostTrustMatch && req.method === "POST") {
-        if (!isLoopback(req)) return denyRemote(res);
+        if (!canWrite) return denyRemote(res);
         const name = decodeURIComponent(hostTrustMatch[1]);
         const h = cfg.hosts?.[name];
         if (!h) return json(res, 404, { error: `未知主机: ${name}` });
@@ -506,7 +609,7 @@ export async function startServer(deps) {
         return json(res, 200, {
           environments: environmentRows(isLoopback(req)),
           writable: ENV_WRITABLE_FIELDS,
-          localOnly: isLoopback(req),
+          localOnly: canWrite,
         });
       }
 
@@ -517,7 +620,7 @@ export async function startServer(deps) {
       }
 
       if (path === "/api/environments" && req.method === "POST") {
-        if (!isLoopback(req)) return denyRemote(res);
+        if (!canWrite) return denyRemote(res);
         const body = await readBody(req);
         const name = String(body.name ?? "").trim();
         if (!name) return json(res, 400, { error: "name 必填" });
@@ -543,7 +646,7 @@ export async function startServer(deps) {
 
       const envNameMatch = path.match(/^\/api\/environments\/([^/]+)$/);
       if (envNameMatch && req.method === "DELETE") {
-        if (!isLoopback(req)) return denyRemote(res);
+        if (!canWrite) return denyRemote(res);
         const name = decodeURIComponent(envNameMatch[1]);
         if (!cfg.environments?.[name]) return json(res, 404, { error: `未知环境: ${name}` });
         let next;
@@ -563,7 +666,7 @@ export async function startServer(deps) {
 
       const envTrustMatch = path.match(/^\/api\/environments\/([^/]+)\/trust$/);
       if (envTrustMatch && req.method === "POST") {
-        if (!isLoopback(req)) return denyRemote(res);
+        if (!canWrite) return denyRemote(res);
         const name = decodeURIComponent(envTrustMatch[1]);
         if (!cfg.environments?.[name]) return json(res, 404, { error: `未知环境: ${name}` });
         const resolved = resolveEnvTarget(name, cfg, dir);
@@ -598,7 +701,7 @@ export async function startServer(deps) {
 
       const envDeployMatch = path.match(/^\/api\/environments\/([^/]+)\/deploy$/);
       if (envDeployMatch && req.method === "POST") {
-        if (!isLoopback(req)) return denyRemote(res);
+        if (!canWrite) return denyRemote(res);
         const name = decodeURIComponent(envDeployMatch[1]);
         if (!cfg.environments?.[name]) return json(res, 404, { error: `未知环境: ${name}` });
         try {
@@ -625,7 +728,7 @@ export async function startServer(deps) {
 
       const envWorkspacesMatch = path.match(/^\/api\/environments\/([^/]+)\/workspaces$/);
       if (envWorkspacesMatch && req.method === "POST") {
-        if (!isLoopback(req)) return denyRemote(res);
+        if (!canWrite) return denyRemote(res);
         const name = decodeURIComponent(envWorkspacesMatch[1]);
         if (!cfg.environments?.[name]) return json(res, 404, { error: `未知环境: ${name}` });
         const body = await readBody(req);
@@ -658,7 +761,7 @@ export async function startServer(deps) {
         }
       }
       if (envWorkspacesMatch && req.method === "DELETE") {
-        if (!isLoopback(req)) return denyRemote(res);
+        if (!canWrite) return denyRemote(res);
         const name = decodeURIComponent(envWorkspacesMatch[1]);
         if (!cfg.environments?.[name]) return json(res, 404, { error: `未知环境: ${name}` });
         const cwd = url.searchParams.get("cwd") ?? "";
@@ -709,7 +812,7 @@ export async function startServer(deps) {
         });
       }
       if (envWsSkillsMatch && req.method === "DELETE") {
-        if (!isLoopback(req)) return denyRemote(res);
+        if (!canWrite) return denyRemote(res);
         const name = decodeURIComponent(envWsSkillsMatch[1]);
         if (!cfg.environments?.[name]) return json(res, 404, { error: `未知环境: ${name}` });
         const cwd = url.searchParams.get("cwd") ?? cfg.environments[name].cwd ?? "/";
@@ -726,7 +829,7 @@ export async function startServer(deps) {
 
       const envWsInstallMatch = path.match(/^\/api\/environments\/([^/]+)\/workspace-skills\/install$/);
       if (envWsInstallMatch && req.method === "POST") {
-        if (!isLoopback(req)) return denyRemote(res);
+        if (!canWrite) return denyRemote(res);
         const name = decodeURIComponent(envWsInstallMatch[1]);
         if (!cfg.environments?.[name]) return json(res, 404, { error: `未知环境: ${name}` });
         const body = await readBody(req);
@@ -896,7 +999,7 @@ export async function startServer(deps) {
             if (!provider) return json(res, 400, { error: "切换模型需要 provider" });
             change.model = { provider, modelId: body.modelId };
             // 把最近选中的模型也记住为默认（loopback 下）
-            if (isLoopback(req) && body.setAsDefault) {
+            if (canWrite && body.setAsDefault) {
               const next = setDefaultModel(cfg, change.model, dir);
               cfg.defaultModel = next.defaultModel;
             }
@@ -1066,7 +1169,7 @@ export async function startServer(deps) {
 
       const writeMatch = path.match(/^\/api\/fs\/([^/]+)\/write$/);
       if (writeMatch && req.method === "POST") {
-        if (!isLoopback(req)) return denyRemote(res);
+        if (!canWrite) return denyRemote(res);
         const envName = decodeURIComponent(writeMatch[1]);
         if (!cfg.environments?.[envName]) return json(res, 404, { error: `未知环境: ${envName}` });
         const body = await readBody(req);
@@ -1183,6 +1286,12 @@ export async function startServer(deps) {
       socket.destroy();
       return;
     }
+    const wsAuth = checkWsAuth(req, url, authToken);
+    if (!wsAuth.ok) {
+      socket.write(`HTTP/1.1 ${wsAuth.status} ${wsAuth.status === 403 ? "Forbidden" : "Unauthorized"}\r\nConnection: close\r\n\r\n`);
+      socket.destroy();
+      return;
+    }
     wss.handleUpgrade(req, socket, head, (ws) => {
       wss.emit("connection", ws, req);
     });
@@ -1244,6 +1353,7 @@ export async function startServer(deps) {
   await new Promise((listen) => server.listen(port, host, listen));
   const address = server.address();
   const origin = `http://${address.address}:${address.port}`;
+  serverOrigin = origin;
 
   return {
     server,
