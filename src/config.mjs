@@ -75,6 +75,7 @@ const DEFAULTS = Object.freeze({
   proxy: { http: null, https: null, noProxy: null },
   defaultModel: { provider: null, modelId: null },
   providerExtensions: [],
+  mcp: { webAccess: true, servers: {} },
   peer: { ...DEFAULT_PEER },
   roles: {},
   harness: { settings: null },
@@ -251,6 +252,12 @@ export function loadConfig(dir = dataDir()) {
         modelId: raw.defaultModel?.modelId ?? raw.model?.modelId ?? null,
       },
       providerExtensions: Array.isArray(raw.providerExtensions) ? raw.providerExtensions : [],
+      mcp: {
+        webAccess: raw.mcp?.webAccess !== false,
+        servers: raw.mcp?.servers && typeof raw.mcp.servers === "object" && !Array.isArray(raw.mcp.servers)
+          ? { ...raw.mcp.servers }
+          : {},
+      },
       peer: { ...DEFAULT_PEER, ...(raw.peer ?? {}) },
       roles: raw.roles && typeof raw.roles === "object" ? raw.roles : {},
       harness: { settings: raw.harness?.settings ?? null },
@@ -416,6 +423,71 @@ export function validateConfig(cfg) {
   if (cfg.peer?.teacherMaxCalls !== undefined
     && (!Number.isInteger(cfg.peer.teacherMaxCalls) || cfg.peer.teacherMaxCalls < 1)) {
     errors.push("peer.teacherMaxCalls 必须是正整数");
+  }
+
+  // 宿主机 MCP 客户端（mcp.webAccess + mcp.servers）
+  if (cfg.mcp !== undefined && cfg.mcp !== null) {
+    if (!cfg.mcp || typeof cfg.mcp !== "object" || Array.isArray(cfg.mcp)) {
+      errors.push("mcp 必须是对象（{ webAccess?, servers? }）");
+    } else {
+      if (cfg.mcp.webAccess !== undefined && typeof cfg.mcp.webAccess !== "boolean") {
+        errors.push("mcp.webAccess 必须是布尔值");
+      }
+      if (cfg.mcp.servers !== undefined && cfg.mcp.servers !== null) {
+        if (typeof cfg.mcp.servers !== "object" || Array.isArray(cfg.mcp.servers)) {
+          errors.push("mcp.servers 必须是对象");
+        } else {
+          for (const [sName, spec] of Object.entries(cfg.mcp.servers)) {
+            if (!ENV_NAME_PATTERN.test(sName)) {
+              errors.push(`mcp.servers.${sName}: 名称非法（必须匹配 ${ENV_NAME_PATTERN}）`);
+              continue;
+            }
+            if (!spec || typeof spec !== "object" || Array.isArray(spec)) {
+              errors.push(`mcp.servers.${sName} 必须是对象`);
+              continue;
+            }
+            if (spec.enabled !== undefined && typeof spec.enabled !== "boolean") {
+              errors.push(`mcp.servers.${sName}.enabled 必须是布尔值`);
+            }
+            const hasCmd = spec.command !== undefined && spec.command !== null;
+            const hasUrl = spec.url !== undefined && spec.url !== null;
+            if (hasCmd && (typeof spec.command !== "string" || !spec.command.trim())) {
+              errors.push(`mcp.servers.${sName}.command 必须是非空字符串`);
+            }
+            if (hasUrl && (typeof spec.url !== "string" || !/^https?:\/\//i.test(spec.url.trim()))) {
+              errors.push(`mcp.servers.${sName}.url 必须是 http:// 或 https:// URL`);
+            }
+            if (hasCmd && hasUrl) {
+              errors.push(`mcp.servers.${sName} 不能同时设置 command 与 url`);
+            }
+            if (spec.enabled !== false && !hasCmd && !hasUrl) {
+              errors.push(`mcp.servers.${sName} 必须设置 command（stdio）或 url（HTTP）`);
+            }
+            if (spec.args !== undefined && (!Array.isArray(spec.args) || !spec.args.every((a) => typeof a === "string"))) {
+              errors.push(`mcp.servers.${sName}.args 必须是字符串数组`);
+            }
+            for (const mapField of ["env", "headers"]) {
+              if (spec[mapField] !== undefined) {
+                const m = spec[mapField];
+                if (!m || typeof m !== "object" || Array.isArray(m)
+                  || !Object.values(m).every((v) => typeof v === "string")) {
+                  errors.push(`mcp.servers.${sName}.${mapField} 必须是字符串键值对象`);
+                }
+              }
+            }
+            if (spec.cwd !== undefined && (typeof spec.cwd !== "string" || !spec.cwd.trim())) {
+              errors.push(`mcp.servers.${sName}.cwd 必须是非空字符串`);
+            }
+            if (spec.prefix !== undefined && typeof spec.prefix !== "boolean" && typeof spec.prefix !== "string") {
+              errors.push(`mcp.servers.${sName}.prefix 必须是布尔值或字符串`);
+            }
+            if (spec.timeoutMs !== undefined && (typeof spec.timeoutMs !== "number" || !(spec.timeoutMs > 0))) {
+              errors.push(`mcp.servers.${sName}.timeoutMs 必须是正数`);
+            }
+          }
+        }
+      }
+    }
   }
 
   if (errors.length) throw new Error(`配置校验失败:\n  - ${errors.join("\n  - ")}`);

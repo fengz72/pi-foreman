@@ -45,7 +45,7 @@
     "envs": "node --disable-warning=ExperimentalWarning src/cli.mjs envs",
     "login": "node --disable-warning=ExperimentalWarning src/cli.mjs login",
     "start": "node --disable-warning=ExperimentalWarning src/cli.mjs serve",
-    "test": "node --disable-warning=ExperimentalWarning test/unit-regressions.mjs && node --disable-warning=ExperimentalWarning test/env-config.mjs && node --disable-warning=ExperimentalWarning test/v2-e2e.mjs && node --disable-warning=ExperimentalWarning test/mcp-p0.mjs && node --disable-warning=ExperimentalWarning test/mcp-p1.mjs && node --disable-warning=ExperimentalWarning test/mcp-p2.mjs"
+    "test": "node --disable-warning=ExperimentalWarning test/unit-regressions.mjs && node --disable-warning=ExperimentalWarning test/env-config.mjs && node --disable-warning=ExperimentalWarning test/v2-e2e.mjs && node --disable-warning=ExperimentalWarning test/mcp-p0.mjs && node --disable-warning=ExperimentalWarning test/mcp-p1.mjs && node --disable-warning=ExperimentalWarning test/mcp-p2.mjs && node --disable-warning=ExperimentalWarning test/host-mcp.mjs"
   },
   "dependencies": {
     "@earendil-works/chord": "^1.6.1",
@@ -56,6 +56,7 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "jiti": "^2.7.0",
     "pi-cannbot": "^0.1.7",
+    "pi-web-access": "^0.48.0",
     "undici": "^8.13.1",
     "ws": "^8.23.0",
     "zod": "^4.6.7"

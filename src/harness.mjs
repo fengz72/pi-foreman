@@ -7,6 +7,7 @@ import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { paths } from "./config.mjs";
 import { DurableConvIndex, SessionStateDoc } from "./docs.mjs";
+import { createHostMcpManager } from "./mcp-clients.mjs";
 import { PeerExtension } from "./tasks/ask-peer.mjs";
 import { createPeerToolsExtension } from "./tasks/peer-tools.mjs";
 import { createSpawnToolsExtension } from "./tasks/spawn-tools.mjs";
@@ -39,7 +40,7 @@ export function createFleetRegistry({ cfg, envs, getHarness, getIndex, getModels
  * 打开 Fleet：一个 Harness 承载所有环境的所有会话。
  * models 参数支持传函数 `() => models`，方便 `/reload` 热替换。
  */
-export async function openFleet({ cfg, dir, envs, models, registry, onWake, settings }) {
+export async function openFleet({ cfg, dir, envs, models, registry, onWake, settings, enableHostMcp }) {
   const p = paths(dir);
   const storage = await openNodeSqliteStorage(p.sessionDb);
 
@@ -54,6 +55,11 @@ export async function openFleet({ cfg, dir, envs, models, registry, onWake, sett
     getIndex: () => indexRef,
     getModels: modelsGetter,
   });
+
+  // 宿主机侧 MCP Client（默认随真实运行开启，fauxOnly 测试默认不拉起额外子进程以免干扰）
+  const shouldEnableHostMcp = enableHostMcp ?? (cfg?.defaultModel?.provider !== "faux");
+  const hostMcp = shouldEnableHostMcp ? createHostMcpManager({ cfg, registry: reg }) : null;
+  if (hostMcp) await hostMcp.start();
 
   const harness = await Harness.open(storage, {
     models,
@@ -73,7 +79,7 @@ export async function openFleet({ cfg, dir, envs, models, registry, onWake, sett
   indexRef = new DurableConvIndex(harness, dir, CONTEXT);
   await indexRef.load();
 
-  return { harness, index: indexRef, storage, registry: reg };
+  return { harness, index: indexRef, storage, registry: reg, hostMcp };
 }
 
 function mergedSettings(cfg, override) {

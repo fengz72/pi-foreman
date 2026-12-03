@@ -144,7 +144,7 @@ function isDefaultTitle(rec) {
 
 export async function startServer(deps) {
   const {
-    cfg, dir, envs, harness, index,
+    cfg, dir, envs, harness, index, hostMcp = null,
     webRoot, host = DEFAULT_HOST, port = DEFAULT_PORT,
     remoteOpTimeoutMs = REMOTE_OP_TIMEOUT_MS,
     deployTimeoutMs = DEPLOY_TIMEOUT_MS,
@@ -447,6 +447,7 @@ export async function startServer(deps) {
             ...(c.worktreePath ? { worktreePath: c.worktreePath } : {}),
           })),
           envStatus: envSnapshot(),
+          mcpServers: hostMcp ? hostMcp.status() : [],
           providers,
           prompts: prompts.map((p) => ({ name: p.name, description: p.description, body: p.body })),
           localSkills: listLocalSkills(),
@@ -526,11 +527,13 @@ export async function startServer(deps) {
         cfg.ssh = freshCfg.ssh;
         cfg.defaultModel = freshCfg.defaultModel;
         cfg.providerExtensions = freshCfg.providerExtensions;
+        cfg.mcp = freshCfg.mcp;
         cfg.peer = freshCfg.peer;
         cfg.roles = freshCfg.roles;
         envs.replaceConfig(freshCfg.hosts, freshCfg.environments);
         const reloaded = await reloadProviders(currentModels, cfg);
         extensionProviders = reloaded.extensionProviders;
+        const mcpServers = hostMcp ? await hostMcp.reload(cfg) : [];
         prompts = loadPromptTemplates();
         invalidateAllWorkspaceCaches();
         await pushProvidersAndModels();
@@ -538,6 +541,7 @@ export async function startServer(deps) {
         return json(res, 200, {
           ok: true,
           discoveredExtensions: reloaded.discoveredExtensions,
+          mcpServers,
           promptsCount: prompts.length,
           errors: reloaded.errors,
         });

@@ -284,6 +284,21 @@ async function cmdDoctor() {
     }
   }
 
+  head("6. 宿主机 MCP 工具（内置 + mcp.servers）");
+  const { createRegistry } = await import("@earendil-works/pi-durable");
+  const { createHostMcpManager } = await import("./mcp-clients.mjs");
+  const probeMcp = createHostMcpManager({ cfg, registry: createRegistry() });
+  try {
+    const mcpRows = await probeMcp.start();
+    if (mcpRows.length === 0) info("未启用宿主机 MCP Server（mcp.webAccess=false 且 mcp.servers 为空）");
+    for (const m of mcpRows) {
+      if (m.ok) ok(`${m.name}${m.bundled ? " (内置 pi-web-access)" : ""} · ${m.transport} · ${m.toolCount} 个工具 (${m.tools.join(", ")})`);
+      else warn(`${m.name} (${m.transport}) 连接失败: ${m.error}`);
+    }
+  } finally {
+    await probeMcp.closeAll().catch(() => {});
+  }
+
   head("结果");
   if (failures === 0) console.log(`  \x1b[32m全部通过\x1b[0m`);
   else console.log(`  \x1b[31m${failures} 项失败\x1b[0m`);
@@ -486,7 +501,7 @@ async function cmdAsk(args) {
 
   const { models } = await buildModels(cfg);
   await refreshAllModels(models, { allowNetwork: true });
-  const { harness, index } = await openFleet({ cfg, dir, envs, models });
+  const { harness, index, hostMcp } = await openFleet({ cfg, dir, envs, models });
 
   try {
     const model = await resolveDefaultModel(models, cfg);
@@ -517,6 +532,7 @@ async function cmdAsk(args) {
     console.log(`\n\x1b[32m✅ ${toEnv} 的回答\x1b[0m (${res.elapsedMs}ms)`);
     console.log(res.answer);
   } finally {
+    await hostMcp?.closeAll().catch(() => {});
     await harness.close(CONTEXT);
   }
 }
@@ -544,13 +560,13 @@ async function cmdServe(args) {
   if (refreshed.errors.length) warn(`模型目录刷新有错误: ${refreshed.errors.join("; ")}`);
 
   let svcRef = null;
-  const { harness, index } = await openFleet({
+  const { harness, index, hostMcp } = await openFleet({
     cfg, dir, envs, models,
   });
   const webRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "web", "dist");
 
   const svc = await startServer({
-    cfg, dir, envs, harness, index, models, extensionProviders,
+    cfg, dir, envs, harness, index, models, extensionProviders, hostMcp,
     createConversationFn: (_deps, opts) => createEnvConversation(harness, index, opts),
     webRoot: existsSync(webRoot) ? webRoot : undefined,
     host, port,
@@ -559,12 +575,16 @@ async function cmdServe(args) {
 
   const providerExts = discoveredExtensions.filter((d) => d.registeredProviders > 0);
   const skippedExts = discoveredExtensions.filter((d) => d.registeredProviders === 0);
+  const mcpRows = hostMcp?.status() ?? [];
 
   console.log(`\n\x1b[1mpi-foreman v2 服务已启动\x1b[0m`);
   console.log(`  地址:       ${svc.origin}`);
   console.log(`  数据目录:   ${dir}`);
   console.log(`  Provider:   ${providerExts.length ? providerExts.map((d) => `${d.label} (${d.registeredProviders})`).join(", ") : "仅内置"}`);
   console.log(`  环境:       ${Object.keys(cfg.environments ?? {}).join(", ") || "(无)"}`);
+  if (mcpRows.length > 0) {
+    console.log(`  宿主机 MCP: ${mcpRows.map((m) => (m.ok ? `${m.name} (${m.toolCount})` : `${m.name} (失败)`)).join(", ")}`);
+  }
   if (skippedExts.length > 0) {
     console.log(`  跳过扩展:   ${skippedExts.map((d) => d.label).join(", ")}（非 Provider 扩展，仅在原生 pi CLI 生效）`);
   }
@@ -580,6 +600,7 @@ async function cmdServe(args) {
     console.log(`\n收到 ${signal}，正在关闭 …`);
     try { await svc.close(); } catch (e) { console.error(`  关闭服务失败: ${e.message}`); }
     try { await harness.close(CONTEXT); } catch (e) { console.error(`  关闭 Harness 失败: ${e.message}`); }
+    try { await hostMcp?.closeAll(); } catch (e) { console.error(`  关闭宿主机 MCP 失败: ${e.message}`); }
     try { await envs.closeAll(); } catch (e) { console.error(`  关闭连接失败: ${e.message}`); }
     console.log("  ✅ 已关闭");
     process.exit(0);
@@ -603,6 +624,7 @@ async function cmdConversations() {
     }
     console.log("");
   } finally {
+    await hostMcp?.closeAll().catch(() => {});
     await harness.close(CONTEXT);
   }
 }
