@@ -6,7 +6,7 @@
  *      缺失，Node 连直连站点都会 UNABLE_TO_GET_ISSUER_CERT_LOCALLY。
  *   2. 代理引导 —— pi-durable 没有 proxy 选项，且只设 HTTPS_PROXY 环境变量对 Node 内置
  *      fetch 无效；必须 setGlobalDispatcher + install()。
- *   3. 版本锁步断言 —— @earendil-works/* 不绑死固定版本，跟随社区升级，但 6 个核心包
+ *   3. 版本锁步断言 —— @earendil-works/* 不绑死固定版本，跟随社区升级，但 5 个核心包
  *      必须彼此版本一致，避免 npm 装出第二份 chord/durable 使 instanceof 静默失效。
  */
 import { existsSync, readFileSync } from "node:fs";
@@ -14,7 +14,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const LOCKSTEP_PACKAGES = ["chord", "pi-ai", "pi-coding-agent", "pi-durable", "pi-env", "pi-schema"];
+const LOCKSTEP_PACKAGES = ["chord", "pi-ai", "pi-durable", "pi-env", "pi-schema"];
 
 // ── 1. CA bundle 兜底 ────────────────────────────────────────────────────────
 // 只在检测到「Homebrew OpenSSL 存在但 cert.pem 缺失」时介入，其他平台不动。

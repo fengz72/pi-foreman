@@ -10,7 +10,7 @@ import { createJiti } from "jiti";
 
 import { assertVersionLockstep } from "../src/bootstrap.mjs";
 import {
-  detectPiRuntimeSkew,
+  BUNDLED_PROVIDER_PACKAGES,
   discoverExtensionEntries,
   loadInstalledPiExtensions,
 } from "../src/providers.mjs";
@@ -19,80 +19,81 @@ import { computeChainDepth, wouldCycle } from "../src/tasks/peer-tools.mjs";
 const tmpRoot = realpathSync(mkdtempSync(join(tmpdir(), "pi-foreman-unit-")));
 
 try {
-  // ── 1. 版本锁步包含 pi-coding-agent ────────────────────────────────────────
+  // ── 1. 版本锁步仅校验 5 个核心 @earendil-works 包（不再依赖 pi-coding-agent）──
   const lockstep = assertVersionLockstep();
   assert.equal(lockstep.ok, true, `版本锁步应通过: ${JSON.stringify(lockstep.found)}`);
-  assert.ok(
-    lockstep.found.some((f) => f.pkg === "@earendil-works/pi-coding-agent" && !f.missing),
-    "应校验 @earendil-works/pi-coding-agent 版本锁步",
+  assert.equal(lockstep.found.length, 5);
+  assert.equal(
+    lockstep.found.some((f) => f.pkg === "@earendil-works/pi-coding-agent"),
+    false,
+    "不应再把 @earendil-works/pi-coding-agent 作为运行时锁步依赖",
   );
 
-  // ── 2. discoverExtensionEntries 隔离测试 ──────────────────────────────────
+  // ── 2. discoverExtensionEntries：内置 pi-cannbot + 显式 providerExtensions（不扫描 ~/.pi/agent）──
   const agentDir = join(tmpRoot, "agent");
   const cwd = join(tmpRoot, "project");
   mkdirSync(join(agentDir, "extensions"), { recursive: true });
   mkdirSync(join(cwd, ".pi", "extensions"), { recursive: true });
 
   const autoExt = join(agentDir, "extensions", "auto-ext.js");
-  const disabledExt = join(agentDir, "extensions", "disabled.js");
   const localExt = join(agentDir, "local-ext.mjs");
   const projectAutoExt = join(cwd, ".pi", "extensions", "untrusted.js");
   const projectLocalExt = join(cwd, "project-local.mjs");
   const relProviderExt = join(cwd, "custom", "rel-provider.mjs");
   mkdirSync(join(cwd, "custom"), { recursive: true });
 
-  for (const f of [autoExt, disabledExt, localExt, projectAutoExt, projectLocalExt, relProviderExt]) {
+  for (const f of [autoExt, localExt, projectAutoExt, projectLocalExt, relProviderExt]) {
     writeFileSync(f, "export default function () {}\n", "utf8");
   }
 
   writeFileSync(
     join(agentDir, "settings.json"),
-    JSON.stringify({
-      extensions: ["./local-ext.mjs", "-extensions/disabled.js"],
-    }),
+    "{ invalid json that should be ignored",
     "utf8",
   );
-  // 未信任项目目录不应被发现
   writeFileSync(
     join(cwd, ".pi", "settings.json"),
     JSON.stringify({ extensions: ["../project-local.mjs"] }),
     "utf8",
   );
 
+  const emptyAgentDir = join(tmpRoot, "empty-agent");
+  mkdirSync(emptyAgentDir, { recursive: true });
   const discovered = await discoverExtensionEntries(
     { providerExtensions: ["./custom/rel-provider.mjs", "./missing-ext.mjs"] },
     { cwd, agentDir },
   );
   const byLabel = new Map(discovered.entries.map((e) => [e.entry, e.label]));
-  assert.equal(byLabel.get(autoExt), "extensions/auto-ext.js");
-  assert.equal(byLabel.get(localExt), "local-ext.mjs", "settings.json 本地扩展 label 不应退化为 'local'");
-  assert.equal(byLabel.has(disabledExt), false, "应遵守 -extensions/disabled.js 禁用覆盖");
-  assert.equal(byLabel.has(projectAutoExt), false, "非交互场景不应加载未信任项目目录自动扩展");
-  assert.equal(byLabel.has(projectLocalExt), false, "非交互场景不应加载未信任项目 settings 扩展");
+  assert.ok(
+    discovered.entries.some((e) => e.label === BUNDLED_PROVIDER_PACKAGES[0]),
+    "应默认发现内置绑定的 pi-cannbot",
+  );
+  assert.equal(byLabel.has(autoExt), false, "不应再自动发现 ~/.pi/agent/extensions");
+  assert.equal(byLabel.has(localExt), false, "不应再读取 settings.json 本地扩展");
+  assert.equal(byLabel.has(projectAutoExt), false, "不应加载项目目录自动扩展");
+  assert.equal(byLabel.has(projectLocalExt), false, "不应加载项目 settings 扩展");
   assert.equal(byLabel.get(relProviderExt), "rel-provider.mjs", "providerExtensions 应基于传入 cwd 解析");
   assert.ok(
     discovered.errors.some((e) => e.includes("./missing-ext.mjs")),
     "缺失的 providerExtensions 应记录到 errors",
   );
-
-  // 损坏的 settings.json 应产出告警而不是静默吞掉
-  const badAgentDir = join(tmpRoot, "bad-agent");
-  mkdirSync(badAgentDir, { recursive: true });
-  writeFileSync(join(badAgentDir, "settings.json"), "{ invalid json", "utf8");
-  const badDiscovered = await discoverExtensionEntries({}, { cwd, agentDir: badAgentDir });
-  assert.ok(
-    badDiscovered.errors.some((e) => e.includes("settings.json")),
-    "损坏的 settings.json 应通过 settings.drainErrors() 上报告警",
+  assert.equal(
+    discovered.errors.some((e) => e.includes("settings.json")),
+    false,
+    "不读取 settings.json，也不会被损坏的 settings.json 阻断",
   );
 
-  // ── 3. loadInstalledPiExtensions: pi-ai-extension-view + Proxy API shim + 静音噪音 ──
+  // ── 3. loadInstalledPiExtensions：加载内置 pi-cannbot + Proxy API shim + 静音噪音 ──
   const fullExtFile = join(cwd, "custom", "full-pi-ext.mjs");
   writeFileSync(
     fullExtFile,
-    `import { Type, StringEnum } from "@earendil-works/pi-ai";
+    `import { isModelType } from "@earendil-works/pi-ai";
+    import { openAICompletionsApi } from "@earendil-works/pi-ai/compat";
     export default function (pi) {
       console.warn("[noisy-ext] test warning");
-      const schema = Type.Object({ mode: StringEnum(["fast", "deep"]) });
+      if (typeof isModelType !== "function" || typeof openAICompletionsApi !== "function") {
+        throw new Error("missing pi-ai runtime exports");
+      }
       pi.registerMcpServer("demo-mcp", { command: "echo" });
       pi.registerVirtualModel({ id: "v1", provider: "demo" });
       pi.getSettings();
@@ -107,14 +108,11 @@ try {
           contextWindow: 16000, maxTokens: 2048,
         }],
       });
-      if (!schema) throw new Error("missing schema");
     }\n`,
     "utf8",
   );
   const { createModels } = await import("@earendil-works/pi-ai/models");
   const models = createModels();
-  const emptyAgentDir = join(tmpRoot, "empty-agent");
-  mkdirSync(emptyAgentDir, { recursive: true });
   const prevDebug = process.env.PI_FOREMAN_DEBUG;
   delete process.env.PI_FOREMAN_DEBUG;
   const capturedWarns = [];
@@ -131,30 +129,10 @@ try {
     console.warn = origWarn;
     if (prevDebug !== undefined) process.env.PI_FOREMAN_DEBUG = prevDebug;
   }
-  assert.deepEqual(loadedExt.errors, [], `加载完整 Pi 扩展不应报错: ${loadedExt.errors.join("; ")}`);
-  assert.ok(models.getProvider("pi-view-mock"), "应成功注册 Provider");
+  assert.deepEqual(loadedExt.errors, [], `加载 pi-cannbot 与显式扩展不应报错: ${loadedExt.errors.join("; ")}`);
+  assert.ok(models.getProvider("cannbot"), "应直接从内置依赖加载 pi-cannbot 并注册 cannbot provider");
+  assert.ok(models.getProvider("pi-view-mock"), "应成功注册显式 Provider 扩展");
   assert.equal(capturedWarns.length, 0, "未开启 PI_FOREMAN_DEBUG 时应屏蔽扩展控制台噪音");
-
-  // ── 4. detectPiRuntimeSkew ───────────────────────────────────────────────
-  const absentSkew = detectPiRuntimeSkew(emptyAgentDir);
-  assert.equal(absentSkew.installed, null);
-  assert.ok(absentSkew.bundled, "应读取内置 pi-coding-agent 版本");
-  assert.equal(absentSkew.skewed, false);
-
-  const curAgentDir = join(tmpRoot, "skew-cur");
-  mkdirSync(join(curAgentDir, "install", "releases", "99.0.0"), { recursive: true });
-  mkdirSync(join(curAgentDir, "install", "releases", absentSkew.bundled), { recursive: true });
-  writeFileSync(join(curAgentDir, "install", "current-version"), `${absentSkew.bundled}\n`, "utf8");
-  const matchSkew = detectPiRuntimeSkew(curAgentDir);
-  assert.equal(matchSkew.installed, absentSkew.bundled, "应优先读取 install/current-version");
-  assert.equal(matchSkew.skewed, false);
-
-  const preAgentDir = join(tmpRoot, "skew-pre");
-  mkdirSync(join(preAgentDir, "install", "releases", "1.6.1-rc.1"), { recursive: true });
-  mkdirSync(join(preAgentDir, "install", "releases", "1.6.0"), { recursive: true });
-  const preSkew = detectPiRuntimeSkew(preAgentDir);
-  assert.equal(preSkew.installed, "1.6.1-rc.1");
-  assert.equal(preSkew.skewed, true);
 
   // ── 5. 多路扇入防环 & 限深 ───────────────────────────────────────────────
   const fanInAsks = [

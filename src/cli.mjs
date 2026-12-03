@@ -240,16 +240,8 @@ async function cmdDoctor() {
   const nested = await countNestedCopies();
   check(nested === 0, "无嵌套的 chord/pi-durable 副本", `发现 ${nested} 个嵌套副本 → instanceof 会静默失效`);
 
-  head("4. Provider 与模型（自动发现 Pi 扩展）");
-  const { buildModels, listProvidersWithAuth, refreshAllModels, detectPiRuntimeSkew } = await import("./providers.mjs");
-  const skew = detectPiRuntimeSkew();
-  if (skew.skewed) {
-    warn(`本机 Pi ${skew.installed} 与内置解析器 ${skew.bundled} 版本不一致 → 请升级 pi-foreman`);
-  } else if (skew.installed) {
-    info(`Pi 运行时 ${skew.installed}，扩展解析器版本一致`);
-  } else {
-    info(`未检测到本机 Pi 安装，使用内置解析器 ${skew.bundled ?? "?"}`);
-  }
+  head("4. Provider 与模型（内置 + pi-cannbot）");
+  const { buildModels, listProvidersWithAuth, refreshAllModels } = await import("./providers.mjs");
   const { models, discoveredExtensions, extensionProviders, errors } = await buildModels(cfg);
   for (const ext of discoveredExtensions) {
     if (ext.registeredProviders > 0) ok(`Provider 扩展 ${ext.label}（注册 ${ext.registeredProviders} 个 provider）`);
@@ -540,13 +532,12 @@ async function cmdServe(args) {
   }
 
   const { openFleet, createEnvConversation } = await import("./harness.mjs");
-  const { buildModels, refreshAllModels, detectPiRuntimeSkew } = await import("./providers.mjs");
+  const { buildModels, refreshAllModels } = await import("./providers.mjs");
   const { startServer } = await import("./server.mjs");
   const { fileURLToPath } = await import("node:url");
   const { existsSync } = await import("node:fs");
   const { join, dirname } = await import("node:path");
 
-  const skew = detectPiRuntimeSkew();
   const { models, discoveredExtensions, extensionProviders, errors } = await buildModels(cfg);
   for (const e of errors) warn(e);
   const refreshed = await refreshAllModels(models, { allowNetwork: true });
@@ -570,9 +561,6 @@ async function cmdServe(args) {
   const skippedExts = discoveredExtensions.filter((d) => d.registeredProviders === 0);
 
   console.log(`\n\x1b[1mpi-foreman v2 服务已启动\x1b[0m`);
-  if (skew.skewed) {
-    warn(`本机 Pi ${skew.installed} 与内置解析器 ${skew.bundled} 版本不一致 → 可升级 pi-foreman`);
-  }
   console.log(`  地址:       ${svc.origin}`);
   console.log(`  数据目录:   ${dir}`);
   console.log(`  Provider:   ${providerExts.length ? providerExts.map((d) => `${d.label} (${d.registeredProviders})`).join(", ") : "仅内置"}`);

@@ -1,25 +1,27 @@
 /**
- * 原生 Pi Provider 自动发现、热重载、登录引擎与 Prompt 模板加载。
+ * Provider 自动加载、热重载、登录引擎与 Prompt 模板加载。
  *
  * 设计目标：
- *   1. 扩展发现完全交给 Pi 自己的解析器（DefaultPackageManager.resolve）：settings.json 登记的
- *      npm / 本地 / git 包、`extensions` 启停覆盖、~/.pi/agent/extensions/ 自动发现，与 `pi` CLI 看到的一致。
- *      foreman 不安装任何包（缺包只提示），只读 user scope（项目 scope 需要交互式信任，非交互场景不碰）。
- *   2. `config.providerExtensions` 是 foreman 自己的扩展点，追加在 Pi 解析结果之后。
- *   3. 用 jiti alias 把扩展对 @earendil-works/* 的 import 绑定到本项目唯一副本，避免双副本 instanceof 失效，
- *      并让依赖 pi-coding-agent / pi-tui 的扩展也能加载。
- *   4. 凭据与模型目录直接复用 ~/.pi/agent/auth.json 与 models-store.json，与原生 `pi` CLI 完全互通。
- *   5. 解析器版本随本包依赖走；本机 Pi 版本与依赖版本不一致时由 detectPiRuntimeSkew() 提示升级。
+ *   1. 内置 `pi-cannbot` + `@earendil-works/pi-ai` 官方 43+ Provider，不依赖 `@earendil-works/pi-coding-agent`，
+ *      也不扫描本机 `~/.pi/agent/settings.json` / `~/.pi/agent/extensions/` 里的通用工具类扩展。
+ *   2. `config.providerExtensions` 保留为显式扩展口（支持本地文件/目录或包名），与内置 `pi-cannbot` 一起经 jiti 加载。
+ *   3. 用 jiti alias 把扩展对 `@earendil-works/pi-ai*` / `undici` 的 import 绑定到本项目唯一副本，避免双副本问题。
+ *   4. 凭据与模型目录直接复用 `~/.pi/agent/auth.json` 与 `models-store.json`，与原生 `pi` CLI 凭据互通。
  */
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DefaultPackageManager, SettingsManager, VERSION as PI_CODING_AGENT_VERSION } from "@earendil-works/pi-coding-agent";
 import { FileCredentialStore, FileModelsStore, piAgentDir } from "./stores.mjs";
 
-/** 扩展代码里允许出现的 Pi 运行时 specifier，统一 alias 到本项目的副本（与 Pi 自身的 jiti alias 对齐） */
+const require = createRequire(import.meta.url);
+
+/** 随 pi-foreman 一起打包加载的 Provider 扩展包（无需本机另外安装） */
+export const BUNDLED_PROVIDER_PACKAGES = Object.freeze(["pi-cannbot"]);
+
+/** 扩展代码里允许出现的运行时 specifier，统一 alias 到本项目的副本 */
 const PI_ALIAS_SPECIFIERS = [
   "@earendil-works/pi-ai",
   "@earendil-works/pi-ai/compat",
@@ -27,27 +29,15 @@ const PI_ALIAS_SPECIFIERS = [
   "@earendil-works/pi-ai/oauth",
   "@earendil-works/pi-ai/providers/all",
   "@earendil-works/pi-ai/session-resources",
-  "@earendil-works/pi-coding-agent",
-  "@earendil-works/pi-agent-core",
-  "@earendil-works/pi-tui",
-  "@earendil-works/pi-mcp",
-  "typebox",
-  "typebox/compile",
-  "typebox/value",
+  "undici",
 ];
 
 const LEGACY_ALIAS_MAP = [
-  ["@mariozechner/pi-coding-agent", "@earendil-works/pi-coding-agent"],
-  ["@mariozechner/pi-agent-core", "@earendil-works/pi-agent-core"],
-  ["@mariozechner/pi-tui", "@earendil-works/pi-tui"],
   ["@mariozechner/pi-ai", "@earendil-works/pi-ai"],
   ["@mariozechner/pi-ai/compat", "@earendil-works/pi-ai/compat"],
   ["@mariozechner/pi-ai/models", "@earendil-works/pi-ai/models"],
   ["@mariozechner/pi-ai/oauth", "@earendil-works/pi-ai/oauth"],
   ["@mariozechner/pi-ai/providers/all", "@earendil-works/pi-ai/providers/all"],
-  ["@sinclair/typebox", "typebox"],
-  ["@sinclair/typebox/compile", "typebox/compile"],
-  ["@sinclair/typebox/value", "typebox/value"],
 ];
 
 function buildPiAlias() {
@@ -57,26 +47,27 @@ function buildPiAlias() {
       alias[spec] = fileURLToPath(import.meta.resolve(spec));
     } catch { /* 可选依赖忽略 */ }
   }
-  const codingAgentEntry = alias["@earendil-works/pi-coding-agent"];
-  if (codingAgentEntry) {
-    const extView = join(dirname(codingAgentEntry), "core/extensions/pi-ai-extension-view.js");
-    if (existsSync(extView)) {
-      alias["@earendil-works/pi-ai"] = extView;
-      alias["@earendil-works/pi-ai/compat"] = extView;
-    }
-  }
   for (const [legacySpec, canonicalSpec] of LEGACY_ALIAS_MAP) {
     if (alias[canonicalSpec]) alias[legacySpec] = alias[canonicalSpec];
   }
   return alias;
 }
 
-/** 解析 config.providerExtensions 里单个目录、文件路径或包名的 extension 入口 */
+/** 解析单个目录、文件路径或 npm 包名的 extension 入口 */
 function resolvePackageExtensions(targetPath, { cwd = process.cwd(), agentDir = piAgentDir() } = {}, outErrors) {
   const entries = [];
+  const barePackage = !isAbsolute(targetPath) && !targetPath.startsWith(".") && !targetPath.startsWith("~");
   let abs = targetPath.replace(/^~(?=\/|$)/, homedir());
   if (!isAbsolute(abs)) {
+    const pkgCandidates = [];
+    if (barePackage) {
+      try {
+        pkgCandidates.push(dirname(require.resolve(`${targetPath}/package.json`)));
+      } catch { /* ignore */ }
+      pkgCandidates.push(fileURLToPath(new URL(`../node_modules/${targetPath}`, import.meta.url)));
+    }
     const candidates = [
+      ...pkgCandidates,
       resolve(cwd, abs),
       resolve(agentDir, abs),
       join(cwd, "node_modules", abs),
@@ -133,12 +124,15 @@ function resolvePackageExtensions(targetPath, { cwd = process.cwd(), agentDir = 
 }
 
 /**
- * 收集本地全部待加载的 Pi extension 入口（与 `pi` CLI 一致）。
- *   1. DefaultPackageManager.resolve() → settings.json 登记的包 + ~/.pi/agent/extensions/ 自动发现
- *   2. config.providerExtensions 显式路径
- * 缺少的包不会被安装，只在 errors 里提示。
+ * 收集待加载的 Provider 扩展入口：
+ *   1. 内置绑定依赖 BUNDLED_PROVIDER_PACKAGES（pi-cannbot）
+ *   2. config.providerExtensions 显式路径/包名
+ * 不扫描本机 ~/.pi/agent/settings.json 或 ~/.pi/agent/extensions/。
  */
-export async function discoverExtensionEntries(cfg = {}, { cwd = process.cwd(), agentDir = piAgentDir() } = {}) {
+export async function discoverExtensionEntries(
+  cfg = {},
+  { cwd = process.cwd(), agentDir = piAgentDir(), includeBundled = true } = {},
+) {
   const seen = new Set();
   const found = [];
   const errors = [];
@@ -155,33 +149,14 @@ export async function discoverExtensionEntries(cfg = {}, { cwd = process.cwd(), 
     found.push({ entry: real, label });
   };
 
-  // 1. Pi 自己的解析器
-  try {
-    const settings = SettingsManager.create(cwd, agentDir, { projectTrusted: false });
-    for (const err of settings.drainErrors()) {
-      errors.push(`读取 ${err.path ?? "settings.json"} 失败: ${err.error?.message ?? err.error}`);
+  if (includeBundled !== false) {
+    for (const pkgName of BUNDLED_PROVIDER_PACKAGES) {
+      for (const item of resolvePackageExtensions(pkgName, { cwd, agentDir }, errors)) {
+        addEntry(item.entry, item.label);
+      }
     }
-    const pm = new DefaultPackageManager({ agentDir, cwd, settingsManager: settings });
-    const { extensions, installFailures } = await pm.resolve(async (source) => {
-      errors.push(`扩展 ${source} 尚未安装（在 Pi 中运行 pi 会自动安装，或手动 npm i -g 后加入 settings）`);
-      return "skip";
-    });
-    for (const f of installFailures ?? []) errors.push(`扩展 ${f.source} 安装失败: ${f.message}`);
-    for (const ext of extensions) {
-      if (!ext.enabled) continue;
-      const source = ext.metadata?.source ?? "";
-      const label = !source || source === "local"
-        ? basename(ext.path)
-        : source.startsWith("auto")
-          ? `extensions/${basename(ext.path)}`
-          : source.replace(/^npm:/, "");
-      addEntry(ext.path, label);
-    }
-  } catch (e) {
-    errors.push(`Pi 扩展解析失败: ${e.message}`);
   }
 
-  // 2. config.providerExtensions 显式路径
   if (Array.isArray(cfg.providerExtensions)) {
     for (const raw of cfg.providerExtensions) {
       if (typeof raw !== "string" || !raw.trim()) continue;
@@ -192,43 +167,6 @@ export async function discoverExtensionEntries(cfg = {}, { cwd = process.cwd(), 
   }
 
   return { entries: found, errors };
-}
-
-const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
-
-/**
- * 比对本机 Pi 的安装版本与本包内置的解析器版本（pi-coding-agent）。
- * 只读文件与目录名，不加载任何代码。两者不一致时扩展解析规则可能与本机 Pi 不同步。
- */
-export function detectPiRuntimeSkew(agentDir = piAgentDir()) {
-  const bundled = PI_CODING_AGENT_VERSION ?? null;
-  let installed = null;
-  try {
-    const currentFile = join(agentDir, "install", "current-version");
-    if (existsSync(currentFile)) {
-      const current = readFileSync(currentFile, "utf8").trim();
-      if (SEMVER_RE.test(current)) installed = current;
-    }
-    if (!installed) {
-      const releases = join(agentDir, "install", "releases");
-      if (existsSync(releases)) {
-        installed = readdirSync(releases).filter((d) => SEMVER_RE.test(d)).sort(compareSemver).pop() ?? null;
-      }
-    }
-  } catch { /* ignore */ }
-  return { installed, bundled, skewed: Boolean(installed && bundled && installed !== bundled) };
-}
-
-function compareSemver(a, b) {
-  const [verA, preA = ""] = a.split("+")[0].split("-", 2);
-  const [verB, preB = ""] = b.split("+")[0].split("-", 2);
-  const pa = verA.split(".").map(Number);
-  const pb = verB.split(".").map(Number);
-  for (let i = 0; i < 3; i++) if (pa[i] !== pb[i]) return pa[i] - pb[i];
-  if (preA === preB) return 0;
-  if (!preA) return 1;
-  if (!preB) return -1;
-  return preA < preB ? -1 : 1;
 }
 
 /** 构造兼容 Pi 扩展的轻量 ExtensionAPI shim（未列出的新 API 方法由 Proxy 兜底为 noop） */
@@ -370,7 +308,7 @@ export async function buildModels(cfg = {}, { fauxOnly = false } = {}) {
     const mod = await import("@earendil-works/pi-ai/providers/faux");
     faux = mod.fauxProvider();
     models.setProvider(faux.provider);
-    const ext = await loadInstalledPiExtensions(models, cfg);
+    const ext = await loadInstalledPiExtensions(models, cfg, { includeBundled: false });
     return {
       models,
       faux,
