@@ -165,11 +165,26 @@ export interface HostRowView {
   config?: HostConfig;
 }
 
+/** 角色预设：scout（只读快速探查）/ worker（编码实现）/ reviewer（只读深度审阅） */
+export type RoleName = "scout" | "worker" | "reviewer";
+
+/** 服务端 roles.<role> 的生效预设（默认值 + config 覆盖） */
+export interface RolePresetView {
+  role: RoleName;
+  label: string;
+  model: { provider: string; modelId: string };
+  thinkingLevel: string;
+  readOnly: boolean;
+  instructions: string;
+}
+
 export interface WorkspaceConfig {
   cwd: string;
   name?: string;
   model?: { provider: string; modelId: string };
   thinkingLevel?: string;
+  /** 目录默认角色：该目录下新建的会话自动应用（只读角色会锁定 write / edit） */
+  role?: RoleName;
   skills?: string[];
   disabledSkills?: string[];
   instructions?: string;
@@ -429,13 +444,17 @@ export interface ConversationMeta {
   named?: boolean;
   createdAt?: number;
   archived?: boolean;
-  /** 来源："t3"（T3 Code 编排者经 MCP）| "mcp" | 其他 */
+  /** 来源："t3"（T3 Code 编排者经 MCP）| "mcp" | "spawn"（Agent 的 spawn 工具派发）| 其他 */
   source?: string;
   /** T3 Code 的线程 id（source === "t3" 时存在） */
   sourceThread?: string;
   /** 引擎模式：plan 下 write / edit 被物理移除 */
   mode?: "plan" | "execute";
-  /** 会话独占的 git worktree 路径（foreman_run(worktree: true)） */
+  /** 角色预设（scout / worker / reviewer） */
+  role?: RoleName;
+  /** spawn 派生关系：父会话 id */
+  parentConversationId?: number;
+  /** 会话独占的 git worktree 路径（foreman_run / spawn 的 worktree: true） */
   worktreePath?: string | null;
 }
 
@@ -448,11 +467,17 @@ export interface AskRecordDto {
   source: string;
   status: AskStatus | string;
   who?: string;
+  /** spawn：子会话的角色预设 */
+  role?: RoleName;
   toEnv?: string;
   fromEnv?: string;
   fromConversationId?: number;
   toConversationId?: number;
   submissionId?: number;
+  /** spawn：子会话里被等待的那次提交 */
+  childSubmissionId?: number;
+  /** spawn：子会话独占的 git worktree */
+  worktreePath?: string;
   question: string | null;
   answer?: string;
   error?: string;
@@ -471,7 +496,9 @@ export interface BootstrapResponse {
   version: string;
   defaultModel: { provider: string | null; modelId: string | null };
   localOnly: boolean;
-  peer: { allowAgentTool: boolean; maxDepth: number };
+  peer: { allowAgentTool: boolean; maxDepth: number; maxSpawnDepth?: number; maxSpawnsPerConv?: number };
+  /** 三个角色的生效预设 */
+  roles?: Record<RoleName, RolePresetView>;
   hosts: HostRowView[];
   environments: EnvironmentRowView[];
   conversations: ConversationMeta[];
@@ -487,6 +514,7 @@ export interface CreateConversationResponse {
   cwd: string | null;
   title: string;
   named?: boolean;
+  role?: RoleName;
 }
 
 export interface SubmitResponse {

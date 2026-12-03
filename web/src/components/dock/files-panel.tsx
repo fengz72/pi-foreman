@@ -76,6 +76,7 @@ export function FilesPanel() {
         ...(wsConfig?.name ? { name: wsConfig.name } : {}),
         ...(wsConfig?.model ? { model: wsConfig.model } : {}),
         ...(wsConfig?.thinkingLevel ? { thinkingLevel: wsConfig.thinkingLevel } : {}),
+        ...(wsConfig?.role ? { role: wsConfig.role } : {}),
         ...(wsConfig?.instructions ? { instructions: wsConfig.instructions } : {}),
         ...(next.skills.length > 0 ? { skills: next.skills } : {}),
         ...(next.disabled.length > 0 ? { disabledSkills: next.disabled } : {}),

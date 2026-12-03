@@ -7,6 +7,7 @@
  *   3. ask_peer 工具（parked tool）—— Agent 自主向另一个环境（可精确到某个会话）提问并挂起等待答案：
  *        - maxDepth（默认 2）与 visited 环路检测，彻底杜绝 A→B→A 死锁；
  *        - 进行中的提问同步记入 AsksDoc，供后续调用做防环检查。
+ *   并行子会话派发（spawn / collect_spawn）见 spawn-tools.mjs；这里只在拓扑说明里提示其用法。
  */
 import { randomUUID } from "node:crypto";
 import { LiveDoc, SubmissionSettled, defineExtension, defineTool, section } from "@earendil-works/pi-durable";
@@ -28,6 +29,7 @@ export function createPeerToolsExtension({ cfg, getHarness, getIndex, getModels 
       "You are running inside pi-foreman, a multi-environment coding console.",
       myEnv ? `Your current session is #${myId}${myRec?.title ? ` ("${myRec.title}")` : ""} in environment "${myEnv}".` : "",
       "Available environments you can collaborate with via `ask_peer` (when enabled).",
+      "For parallel independent exploration or sub-tasks, prefer `spawn` + `collect_spawn`.",
       "Pass targetConversationId to address one specific session (e.g. when the user writes @name); otherwise the newest other session of that environment answers.",
       ...names.map((n) => {
         const e = envs[n];

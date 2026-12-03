@@ -66,10 +66,26 @@ const SOURCE_FILTERS: { id: SourceFilter; label: string }[] = [
   { id: "local", label: "本地" },
 ];
 
-/** 会话行上的小徽章：来源（T3）/ 模式（plan） */
+/** 会话行上的小徽章：来源（T3）/ 派生（spawn）/ 角色预设 / 模式（plan） */
 function ConvBadges({ c }: { c: ConversationMeta }) {
   return (
     <>
+      {c.source === "spawn" && (
+        <span
+          className="bg-surface-3 text-muted-foreground shrink-0 rounded px-1 py-px text-[9.5px] font-medium"
+          title={c.parentConversationId !== undefined ? `由会话 #${c.parentConversationId} 的 spawn 派发` : "由 Agent 的 spawn 派发"}
+        >
+          spawn
+        </span>
+      )}
+      {c.role && (
+        <span
+          className="bg-brand/12 text-brand shrink-0 rounded px-1 py-px text-[9.5px] font-medium"
+          title={c.role === "worker" ? "角色预设 worker（编码实现）" : `角色预设 ${c.role}（只读：没有 write / edit）`}
+        >
+          {c.role}
+        </span>
+      )}
       {isT3Conversation(c) && (
         <span
           className="bg-peer/12 text-peer shrink-0 rounded px-1 py-px text-[9.5px] font-medium"
@@ -229,7 +245,7 @@ export function EnvList() {
             openConversation(c);
           }}
           className="flex h-full min-w-0 flex-1 items-center gap-1.5 text-left"
-          title={`${displayTitle(c)} (#${c.conversationId}${c.cwd ? ` · ${c.cwd}` : ""})`}
+          title={`${displayTitle(c)} (#${c.conversationId}${c.cwd ? ` · ${c.cwd}` : ""}${c.parentConversationId !== undefined ? ` · 派生自 #${c.parentConversationId}` : ""})`}
         >
           {opts?.showEnvTag && (
             <span className="bg-surface-3 text-muted-foreground max-w-16 shrink-0 truncate rounded px-1 py-px text-[9.5px]">

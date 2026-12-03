@@ -1,12 +1,15 @@
 /**
  * 面板：当前会话的协作时间线（AsksDoc 账本）。
  *
- * 展示 ask_teacher（向 codex / gemini 顾问提问）与 ask_peer（跨环境向其他会话提问）两类记录：
+ * 展示 ask_teacher（向 codex / gemini 顾问提问）、ask_peer（跨环境向其他会话提问）与
+ * spawn（派发并行子会话，可带角色 / 独立 worktree）三类记录：
  * 状态胶囊（等待中 / 已回答 / 失败）、对方、问题摘要、回答或错误摘要、耗时，以及手动刷新。
  * 数据来自本地 SQLite 的 AsksDoc（GET /api/conversations/:id/asks），不依赖远端环境在线。
  */
 import { useCallback, useEffect, useState } from "react";
-import { ArrowRightIcon, GraduationCapIcon, LoaderIcon, MessagesSquareIcon, RefreshCwIcon, TriangleAlertIcon } from "lucide-react";
+import {
+  ArrowRightIcon, GitForkIcon, GraduationCapIcon, LoaderIcon, MessagesSquareIcon, RefreshCwIcon, TriangleAlertIcon,
+} from "lucide-react";
 import { api, ApiRequestError } from "@/api/client";
 import type { AskRecordDto } from "@/api/types";
 import { StatusDot, Placeholder } from "@/components/common/status";
@@ -26,22 +29,30 @@ function statusMeta(status: string | undefined) {
   return STATUS_META[status ?? ""] ?? { label: status ?? "未知", tone: "muted" as Tone };
 }
 
-/** ask_teacher: codex / gemini；ask_peer → env（#conv） */
+/** ask_teacher: codex / gemini；ask_peer / spawn → env（#conv） */
 function counterpart(ask: AskRecordDto): string {
   if (ask.kind === "teacher") return ask.who ?? "teacher";
   const target = ask.toEnv ?? "peer";
   return ask.toConversationId !== undefined ? `${target} #${ask.toConversationId}` : target;
 }
 
+/** spawn → #12 (scout) · worktree */
+function spawnTitle(ask: AskRecordDto): string {
+  const to = ask.toConversationId !== undefined ? `#${ask.toConversationId}` : (ask.toEnv ?? "…");
+  return `spawn${ask.role ? ` (${ask.role})` : ""} → ${to}${ask.worktreePath ? " · worktree" : ""}`;
+}
+
 function KindIcon({ kind }: { kind: string }) {
-  return kind === "teacher"
-    ? <GraduationCapIcon className="text-brand/80 size-3.5 shrink-0" />
-    : <MessagesSquareIcon className="text-peer/80 size-3.5 shrink-0" />;
+  if (kind === "teacher") return <GraduationCapIcon className="text-brand/80 size-3.5 shrink-0" />;
+  if (kind === "spawn") return <GitForkIcon className="text-ok/80 size-3.5 shrink-0" />;
+  return <MessagesSquareIcon className="text-peer/80 size-3.5 shrink-0" />;
 }
 
 function AskCard({ ask }: { ask: AskRecordDto }) {
   const meta = statusMeta(ask.status);
-  const direction = ask.kind === "teacher"
+  const direction = ask.kind === "spawn"
+    ? `#${ask.fromConversationId ?? "?"} ↓ 派发子会话 #${ask.toConversationId ?? "?"}`
+    : ask.kind === "teacher"
     ? null
     : ask.fromConversationId !== undefined && ask.toConversationId !== undefined && ask.toConversationId !== ask.fromConversationId
       ? `${ask.fromEnv ?? "?"} #${ask.fromConversationId} → ${ask.toEnv ?? "?"} #${ask.toConversationId}`
@@ -51,8 +62,10 @@ function AskCard({ ask }: { ask: AskRecordDto }) {
     <li className="border-line bg-surface/40 rounded-md border px-2.5 py-2">
       <div className="flex items-center gap-1.5">
         <KindIcon kind={ask.kind} />
-        <span className="text-foreground/85 shrink-0 text-[11.5px] font-medium">
-          {ask.kind === "teacher" ? `ask_teacher: ${counterpart(ask)}` : `ask_peer → ${counterpart(ask)}`}
+        <span className="text-foreground/85 min-w-0 shrink text-[11.5px] font-medium">
+          {ask.kind === "teacher"
+            ? `ask_teacher: ${counterpart(ask)}`
+            : ask.kind === "spawn" ? spawnTitle(ask) : `ask_peer → ${counterpart(ask)}`}
         </span>
         <span className={cn("ml-auto inline-flex items-center gap-1 rounded px-1.5 py-px text-[10px]", toneText[meta.tone])}>
           <StatusDot tone={meta.tone} size="sm" live={ask.status === "waiting"} />
@@ -62,9 +75,15 @@ function AskCard({ ask }: { ask: AskRecordDto }) {
 
       {direction && (
         <div className="text-muted-foreground/70 mt-1 flex items-center gap-1 font-mono text-[10px]">
-          <span className="truncate">{direction.split(" → ")[0]}</span>
-          <ArrowRightIcon className="size-2.5 shrink-0" />
-          <span className="truncate">{direction.split(" → ")[1]}</span>
+          {ask.kind === "spawn"
+            ? <span className="truncate">{direction}</span>
+            : (
+              <>
+                <span className="truncate">{direction.split(" → ")[0]}</span>
+                <ArrowRightIcon className="size-2.5 shrink-0" />
+                <span className="truncate">{direction.split(" → ")[1]}</span>
+              </>
+            )}
         </div>
       )}
 
@@ -148,7 +167,7 @@ export function AsksPanel() {
         <Placeholder
           icon={<MessagesSquareIcon className="size-5" />}
           title="还没有选中的会话"
-          detail="在左栏打开一个会话，这里会显示它发起或收到的 ask_teacher / ask_peer 记录。"
+          detail="在左栏打开一个会话，这里会显示它发起或收到的 ask_teacher / ask_peer / spawn 记录。"
         />
       </section>
     );
@@ -168,7 +187,7 @@ export function AsksPanel() {
         <Placeholder
           icon={<MessagesSquareIcon className="size-5" />}
           title="这个会话还没有咨询记录"
-          detail="Agent 调用 ask_teacher（向 codex / gemini 顾问提问）或 ask_peer（向其他环境 / 会话提问）后，会按时间线显示在这里。"
+          detail="Agent 调用 ask_teacher（向 codex / gemini 顾问提问）、ask_peer（向其他环境 / 会话提问）或 spawn（派发并行子会话）后，会按时间线显示在这里。"
         />
       ) : (
         <ol className="pg-scroll-y divide-line min-h-0 flex-1 divide-y space-y-1.5 p-2">

@@ -210,6 +210,21 @@ export function projectLive(live) {
   };
 }
 
+/** submission 是否已经结算（done / unanswered）；超时分支用它做最后一次判定，避免把已结束误报成 running */
+export function isSubmissionSettled(record) {
+  return record?.status === "done" || record?.status === "unanswered";
+}
+
+/** projectLive() 结果的一行摘要：轮次、进行中的工具、是否在生成 */
+export function summarizeLive(live) {
+  const parts = [`turn=${live?.turns ?? 0}`];
+  const running = (live?.tools ?? []).filter((t) => t && (t.status === "running" || t.status === "pending")).map((t) => t.name).filter(Boolean);
+  if (running.length) parts.push(`tools=${running.join(",")}`);
+  if (live?.generation) parts.push("generating");
+  if (!live?.running) parts.push("idle");
+  return parts.join(" ");
+}
+
 export function projectToolSlot(slot) {
   if (!slot) return undefined;
   return {
@@ -432,7 +447,7 @@ export function describeUpstreamError(error) {
 }
 
 /**
- * AsksDoc 记录（ask_peer / ask_teacher）→ 对外 DTO。AsksDoc 是 foreman 自己的文档，这里只做字段归一化与截断。
+ * AsksDoc 记录（ask_peer / ask_teacher / spawn）→ 对外 DTO。AsksDoc 是 foreman 自己的文档，这里只做字段归一化与截断。
  */
 export function projectAskRecord(a, { answerLimit = 2000 } = {}) {
   if (!a || typeof a !== "object") return undefined;
@@ -442,11 +457,14 @@ export function projectAskRecord(a, { answerLimit = 2000 } = {}) {
     source: a.source ?? "agent-tool",
     status: a.status ?? "waiting",
     ...(a.who ? { who: a.who } : {}),
+    ...(a.role ? { role: a.role } : {}),
     ...(a.fromEnv ? { fromEnv: a.fromEnv } : {}),
     ...(a.toEnv ? { toEnv: a.toEnv } : {}),
     ...(a.fromConversationId !== undefined ? { fromConversationId: Number(a.fromConversationId) } : {}),
     ...(a.toConversationId !== undefined ? { toConversationId: Number(a.toConversationId) } : {}),
     ...(a.submissionId !== undefined && a.submissionId !== null ? { submissionId: Number(a.submissionId) } : {}),
+    ...(a.childSubmissionId !== undefined ? { childSubmissionId: Number(a.childSubmissionId) } : {}),
+    ...(a.worktreePath ? { worktreePath: a.worktreePath } : {}),
     question: a.question ?? null,
     ...(a.answer ? { answer: truncate(a.answer, answerLimit) } : {}),
     ...(a.error ? { error: a.error } : {}),

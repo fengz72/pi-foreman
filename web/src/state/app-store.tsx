@@ -10,7 +10,7 @@ import { useWsChannel, type ChannelState, type WsStatus } from "@/api/ws";
 import type {
   BootstrapResponse, ConversationMeta, EnvironmentRowView,
   EnvsSnapshot, EnvStatusView, ExecEntryData, ExecView, HostRowView, LocalSkillInfo, ModelsResponse,
-  PromptTemplate,
+  PromptTemplate, RoleName,
   WorkspaceConfig,
 } from "@/api/types";
 import { convStore } from "./conv-store";
@@ -140,7 +140,7 @@ interface AppStore {
   applyAutoTitle: (conversationId: number, title: string) => void;
   archiveConversation: (conversationId: number, archived: boolean) => Promise<void>;
   deleteConversation: (conversationId: number) => Promise<void>;
-  createConversation: (env: string, cwd?: string, title?: string) => Promise<number | null>;
+  createConversation: (env: string, cwd?: string, title?: string, role?: RoleName) => Promise<number | null>;
   createError: string | null;
   creating: boolean;
 
@@ -595,13 +595,14 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [createError, setCreateError] = useState<string | null>(null);
 
   const createConversation = useCallback(
-    async (env: string, cwd?: string, title?: string) => {
+    async (env: string, cwd?: string, title?: string, role?: RoleName) => {
       setCreating(true);
       setCreateError(null);
       try {
         const created = await api.createConversation(env, {
           ...(cwd ? { cwd } : {}),
           ...(title?.trim() ? { title: title.trim() } : {}),
+          ...(role ? { role } : {}),
         });
         // 标题用服务端的默认值（env:cwd），首条消息会被自动起名
         setExtraConvs((prev) => [...prev, {
@@ -610,6 +611,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
           cwd: created.cwd ?? undefined,
           title: created.title,
           ...(created.named ? { named: true } : {}),
+          ...(created.role ? { role: created.role } : {}),
           createdAt: Date.now(),
         }]);
         openConversation({ conversationId: created.conversationId, env: created.env, cwd: created.cwd ?? undefined });

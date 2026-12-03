@@ -12,8 +12,8 @@ description: Orchestrate a coding task end to end through pi-foreman's MCP tools
 
 | 工具 | 用途 |
 |---|---|
-| `foreman_envs()` | 可用环境、默认 cwd、是否 `readOnly`、在线状态 |
-| `foreman_run(env, task, mode?, worktree?, cwd?, requestId?, sourceThread?)` | 新建会话并下发任务，返回 `status` |
+| `foreman_envs()` | 可用环境、默认 cwd、是否 `readOnly`、在线状态；`workspaces[]` 含目录默认 `role` |
+| `foreman_run(env, task, mode?, role?, worktree?, cwd?, requestId?, sourceThread?)` | 新建会话并下发任务，返回 `status`（含生效的 `role`） |
 | `foreman_send(conversationId, text, mode?)` | 续聊；**只有显式传 `mode` 才会切换模式与 write/edit 锁** |
 | `foreman_wait(conversationId, submissionId)` | 续等 `running` 的提交 |
 | `foreman_inspect(env, op, cwd?, cmd?)` | `status` / `diff` / `log` / `exec`（只读诊断命令，受环境白名单约束） |
@@ -21,6 +21,18 @@ description: Orchestrate a coding task end to end through pi-foreman's MCP tools
 
 返回的 `status`：`done`（带 `answer`、`artifacts?`、`consultations?`）· `plan`（带 `plan`）· `needs_decision` / `needs_mentor`（带 `decision`）· `running`（带 `liveSummary`）· `failed` / `aborted`（带 `errorReason`）。
 `requestId`（建议 `t3:<threadId>:<seq>`）让 `foreman_run` 幂等：重试不会重复建会话。
+
+**角色预设 `role`**（`scout | worker | reviewer`，可不传）：
+
+| role | 模型档位 | 行为 |
+|---|---|---|
+| `scout` | `cannbot/deepseek-v4.1-flash`，思考 `low` | **只读**快速探查：定位文件 / 符号 / 调用点并给出具体路径，不改文件 |
+| `worker` | `cannbot/glm-5.4`，思考 `medium` | 编码实现：最小 diff、跑验证命令、如实汇报结果 |
+| `reviewer` | `cannbot/qwen3.8-max`，思考 `high` | **只读**深度审阅：按 阻断 / 建议 / 可忽略 分级，附文件与行号 |
+
+- 不传 `role` 时沿用该目录（workspace）配置的默认 `role`（`foreman_envs().workspaces[].role`），目录也没配则用全局默认模型。
+- `scout` / `reviewer` 会话里**没有** `write` / `edit` 工具：不要期待它们产出文件改动；需要落地改动请用 `worker` 或不传 `role`。
+- 显式传入的 `model` / `thinkingLevel` 优先于角色预设。
 
 ## 1. 决策树：小任务直接做，中大型先规划
 
@@ -59,6 +71,14 @@ description: Orchestrate a coding task end to end through pi-foreman's MCP tools
   - `needs_mentor` → **不打扰用户**：自己用 `foreman_inspect` / `foreman_read` 查容器，或 `delegate_task` 给同一条 Codex 线程 C 诊断，然后 `foreman_send(F, 指导意见)`；
   - `failed` / `aborted` → 根据 `errorReason` 决定重续（`foreman_send(F, "继续 ...")`）或汇报用户。
 - 执行者自己可在轮内调用 `ask_teacher`（codex / gemini，每会话 5 次）；这些咨询出现在返回的 `consultations[]` 与 GUI 的「协作」面板里，供你总结时引用。
+- **并行子任务**：需要同时探查多个假设、或「一人实现、一人复审」时，在任务文本里明确要求执行者用内部工具 `spawn` + `collect_spawn` 派发子会话，例如：
+
+  > 用 `spawn` 并行派发两个子会话：一个 `role: "scout"` 探查 X 的调用链，一个 `role: "worker"`（`worktree: true`）实现 Y；随后用 `collect_spawn` 汇总两边的结论再回答。
+
+  - `spawn(task, role?, worktree?, env?, cwd?, model?, thinkingLevel?, title?)` 立即返回子会话的 `conversationId`；子会话各自独立运行（带角色的子会话遵循上表的只读 / 模型规则，`worktree: true` 时独占一个 git worktree）。
+  - `collect_spawn(conversationIds, timeoutSec?)` 并发等待这些子会话并返回各自的 `done` / `running` / `failed` / `aborted` 与答案；超时的子会话稍后可再次 `collect_spawn`。
+  - 护栏：子会话不能再派发（`peer.maxSpawnDepth`，默认 1）；每个会话的派发次数受 `peer.maxSpawnsPerConv`（默认 8）限制。
+  - 这些派发记录同样出现在父会话的「协作」面板里（`spawn (scout) → #id`）；子会话在左栏带 `spawn` 与角色徽章。你（编排者）如果自己拆任务，也可以直接多次调用 `foreman_run`（不同 `role`）并行达到同样效果。
 
 ## 6. PR 创建与审阅
 

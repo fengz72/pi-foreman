@@ -36,6 +36,8 @@ import {
   LoginSessionManager, listAvailableModels, listProvidersWithAuth,
   loadPromptTemplates, reloadProviders, resolveDefaultModel,
 } from "./providers.mjs";
+import { getRolePreset, listRolePresets, resolveRoleModel, VALID_ROLES } from "./roles.mjs";
+import { cleanupWorktree } from "./worktree.mjs";
 
 const DEFAULT_PORT = 8788;
 const DEFAULT_HOST = "127.0.0.1";
@@ -286,26 +288,9 @@ export async function startServer(deps) {
     pushEnvs();
   }
 
-  /**
-   * 释放会话独占的 git worktree（foreman_run(worktree: true) 创建）：best-effort，任何失败都不影响归档 / 删除。
-   * 先 `git worktree remove --force <path>`，再删掉对应分支 foreman/c<id>。
-   */
-  async function cleanupConversationWorktree(rec) {
-    const wtPath = rec?.worktreePath;
-    if (!wtPath || !rec.env || !cfg.environments?.[rec.env]) return;
-    const cwd = rec.worktreeRepoRoot ?? cfg.environments[rec.env]?.cwd ?? "/";
-    const run = async (argv) => {
-      const env = await envs.envAsync(rec.env, cwd);
-      await env.exec(argv, { cwd, timeout: 30 }, ctx);
-    };
-    try {
-      await withTimeout(run(["git", "worktree", "remove", "--force", wtPath]), 45_000, "清理 worktree");
-      if (rec.worktreeBranch) {
-        await withTimeout(run(["git", "branch", "-D", rec.worktreeBranch]), 15_000, "删除 worktree 分支").catch(() => {});
-      }
-    } catch {
-      // 非致命：目录可能已不存在、仓库已移动或环境离线
-    }
+  /** 释放会话独占的 git worktree（foreman_run / spawn 的 worktree: true 创建）：实现在 worktree.mjs，best-effort */
+  function cleanupConversationWorktree(rec) {
+    return cleanupWorktree({ envs, cfg, rec, ctx });
   }
 
   function withTimeout(promise, ms, what) {
@@ -443,6 +428,7 @@ export async function startServer(deps) {
           defaultModel: cfg.defaultModel,
           localOnly: local,
           peer: cfg.peer,
+          roles: listRolePresets(cfg),
           hosts: hostRows(local),
           environments: environmentRows(local),
           conversations: index.all({ includeArchived: true }).map((c) => ({
@@ -456,6 +442,8 @@ export async function startServer(deps) {
             ...(c.source ? { source: c.source } : {}),
             ...(c.sourceThread ? { sourceThread: c.sourceThread } : {}),
             ...(c.mode ? { mode: c.mode } : {}),
+            ...(c.role ? { role: c.role } : {}),
+            ...(c.parentConversationId !== undefined ? { parentConversationId: c.parentConversationId } : {}),
             ...(c.worktreePath ? { worktreePath: c.worktreePath } : {}),
           })),
           envStatus: envSnapshot(),
@@ -539,6 +527,7 @@ export async function startServer(deps) {
         cfg.defaultModel = freshCfg.defaultModel;
         cfg.providerExtensions = freshCfg.providerExtensions;
         cfg.peer = freshCfg.peer;
+        cfg.roles = freshCfg.roles;
         envs.replaceConfig(freshCfg.hosts, freshCfg.environments);
         const reloaded = await reloadProviders(currentModels, cfg);
         extensionProviders = reloaded.extensionProviders;
@@ -890,10 +879,19 @@ export async function startServer(deps) {
         if (!cfg.environments?.[envName]) return json(res, 400, { error: `未知环境: ${envName}` });
         const cwd = body.cwd ?? cfg.environments[envName].cwd;
         const ws = resolveWorkspaceFor(cfg, envName, cwd);
+        // 角色：显式 body.role（非法 → 400）> 目录默认角色；模型 / 思考强度 / 只读按角色预设补齐
+        const requestedRole = body.role === undefined || body.role === null || body.role === "" ? null : String(body.role);
+        if (requestedRole !== null && !VALID_ROLES.includes(requestedRole)) {
+          return json(res, 400, { error: `role 必须是 ${VALID_ROLES.join(" / ")}` });
+        }
+        const role = requestedRole ?? ws?.role ?? null;
+        const preset = getRolePreset(cfg, role);
         const requestedModel = body.model?.provider && body.model?.modelId
           ? body.model
-          : (ws?.model?.provider && ws?.model?.modelId ? ws.model : await resolveDefaultModel(currentModels, cfg));
-        const thinkingLevel = body.thinkingLevel ?? ws?.thinkingLevel;
+          : (ws?.model?.provider && ws?.model?.modelId
+            ? ws.model
+            : resolveRoleModel(cfg, role, currentModels) ?? await resolveDefaultModel(currentModels, cfg));
+        const thinkingLevel = body.thinkingLevel ?? ws?.thinkingLevel ?? preset?.thinkingLevel ?? undefined;
         const explicitTitle = typeof body.title === "string" ? body.title.trim() : "";
         const named = Boolean(explicitTitle && explicitTitle !== envName && !explicitTitle.startsWith(`${envName}:`));
         const title = explicitTitle || `${envName}`;
@@ -904,8 +902,9 @@ export async function startServer(deps) {
           thinkingLevel,
           title,
           named,
-          // readOnly 环境里创建的会话同样物理移除 write / edit
-          readOnly: Boolean(cfg.environments[envName]?.readOnly),
+          // readOnly 环境 / 只读角色（scout、reviewer）里创建的会话同样物理移除 write / edit
+          readOnly: Boolean(cfg.environments[envName]?.readOnly || preset?.readOnly),
+          role,
         });
         void probeEnv(envName);
         return json(res, 200, {
@@ -914,6 +913,7 @@ export async function startServer(deps) {
           cwd: cwd ?? null,
           title,
           ...(named ? { named: true } : {}),
+          ...(role ? { role } : {}),
         });
       }
 
@@ -1044,7 +1044,11 @@ export async function startServer(deps) {
           const forked = await conv.fork(at, { ownership: { kind: "ownerless" } }, ctx);
           if (rec) {
             // fork 的 SessionStateDoc 重置为 initial（mode="execute", worktreePath=null），元数据与工具锁同步对齐，绝不继承父会话的 worktreePath 以免误删
-            const { worktreePath: _wp, worktreeBranch: _wb, worktreeRepoRoot: _wr, source: _src, sourceThread: _st, archived: _arch, ...baseRec } = rec;
+            // fork 是全新会话：不继承 worktree、来源、spawn 派生关系（parentConversationId / spawnDepth）与角色
+            const {
+              worktreePath: _wp, worktreeBranch: _wb, worktreeRepoRoot: _wr, source: _src, sourceThread: _st,
+              archived: _arch, role: _role, parentConversationId: _parent, spawnDepth: _depth, ...baseRec
+            } = rec;
             const forkReadOnly = Boolean(cfg.environments?.[rec.env]?.readOnly);
             await harness.commit(async (tx) => {
               await applyModeToolsInTx(tx, forked.id, { mode: "execute", readOnly: forkReadOnly });

@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { ChevronRightIcon, CpuIcon, FolderIcon } from "lucide-react";
 import { api } from "@/api/client";
-import type { WorkspaceConfig } from "@/api/types";
+import type { RoleName, WorkspaceConfig } from "@/api/types";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { FieldHint, FieldLabel, Select, TextInput } from "@/components/ui/field";
 import { THINKING_LEVELS } from "@/chat/slash-commands";
+import { roleOptions } from "@/lib/roles";
 import { useApp } from "@/state/app-store";
 
 export function WorkspaceSettingsDialog() {
   const {
-    workspaceModalTarget, closeWorkspaceSettings, envLabel, models,
+    workspaceModalTarget, closeWorkspaceSettings, envLabel, models, bootstrap,
     reloadBootstrap, notify,
   } = useApp();
 
@@ -23,6 +24,7 @@ export function WorkspaceSettingsDialog() {
   const [name, setName] = useState("");
   const [modelKey, setModelKey] = useState(""); // "" 表示继承全局默认
   const [thinkingLevel, setThinkingLevel] = useState("");
+  const [role, setRole] = useState<"" | RoleName>("");
   const [instructions, setInstructions] = useState("");
   const [applyToOpen, setApplyToOpen] = useState(false);
 
@@ -38,10 +40,12 @@ export function WorkspaceSettingsDialog() {
     setName(ws?.name ?? "");
     setModelKey(ws?.model?.provider && ws?.model?.modelId ? `${ws.model.provider}::${ws.model.modelId}` : "");
     setThinkingLevel(ws?.thinkingLevel ?? "");
+    setRole(ws?.role ?? "");
     setInstructions(ws?.instructions ?? "");
   }, [workspaceModalTarget]);
 
   const modelOptions = useMemo(() => models?.models ?? [], [models?.models]);
+  const roles = useMemo(() => roleOptions(bootstrap?.roles), [bootstrap?.roles]);
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!envName || !cwd.trim()) return;
@@ -55,6 +59,8 @@ export function WorkspaceSettingsDialog() {
         ...(name.trim() ? { name: name.trim() } : {}),
         ...(provider && modelId ? { model: { provider, modelId } } : {}),
         ...(thinkingLevel ? { thinkingLevel } : {}),
+        // 角色预设（scout / worker / reviewer）；选「未预设」即清除
+        ...(role ? { role } : {}),
         // Skills 在右侧 Dock 的 Skills 页里管理；这里原样保留
         ...(editingWs?.skills?.length ? { skills: editingWs.skills } : {}),
         ...(editingWs?.disabledSkills?.length ? { disabledSkills: editingWs.disabledSkills } : {}),
@@ -96,7 +102,7 @@ export function WorkspaceSettingsDialog() {
             {isNew ? `在 ${envLabel(envName)} 添加目录` : `目录设置 · ${editingWs?.name || editingWs?.cwd}`}
           </DialogTitle>
           <DialogDescription>
-            配置该目录的默认模型、思考强度与系统指令。Skills 在右侧 Dock 的「Skills」页里管理。
+            配置该目录的默认角色、模型、思考强度与系统指令。Skills 在右侧 Dock 的「Skills」页里管理。
           </DialogDescription>
         </DialogHeader>
 
@@ -127,6 +133,18 @@ export function WorkspaceSettingsDialog() {
                 placeholder="例如 api / web"
               />
             </div>
+          </div>
+
+          <div>
+            <FieldLabel>默认角色</FieldLabel>
+            <Select value={role} onChange={(e) => setRole(e.target.value as "" | RoleName)}>
+              {roles.map((r) => (
+                <option key={r.value} value={r.value}>{r.label}</option>
+              ))}
+            </Select>
+            <FieldHint>
+              该目录下的新会话自动套用角色的模型 / 思考强度 / 指令；scout 与 reviewer 为只读角色，会话里不提供 write / edit。
+            </FieldHint>
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

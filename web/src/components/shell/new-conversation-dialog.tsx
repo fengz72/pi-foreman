@@ -1,12 +1,13 @@
 /**
  * 「新建会话」弹窗：选环境 → 可选覆盖 cwd → 可选标题 → 建。
  *
- * 服务端 POST /api/conversations 只认 env / cwd / title，
- * cwd 留空就用该环境配置里的默认工作目录。
+ * 服务端 POST /api/conversations 接受 env / cwd / title / role（可选角色预设），
+ * cwd 留空就用该环境配置里的默认工作目录，role 留空则沿用所选目录的默认角色。
  */
 import { useEffect, useState } from "react";
 import { LoaderIcon, PlusIcon, TriangleAlertIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import type { RoleName } from "@/api/types";
 import { useApp } from "@/state/app-store";
 import { StatusDot } from "@/components/common/status";
 import { Button } from "@/components/ui/button";
@@ -14,16 +15,19 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import { FieldHint, FieldLabel, Select, TextInput } from "@/components/ui/field";
+import { roleOptions } from "@/lib/roles";
 
 export function NewConversationDialog() {
   const {
     newConvOpen, setNewConvOpen, newConvEnv, newConvCwd, envRows, createConversation,
-    creating, createError, conversations,
+    creating, createError, conversations, bootstrap,
   } = useApp();
 
   const [env, setEnv] = useState("");
   const [cwd, setCwd] = useState("");
   const [title, setTitle] = useState("");
+  // null = 跟随所选目录的默认角色；用户手动选择后以选择为准
+  const [roleOverride, setRoleOverride] = useState<"" | RoleName | null>(null);
 
   useEffect(() => {
     if (!newConvOpen) return;
@@ -31,6 +35,7 @@ export function NewConversationDialog() {
     setEnv(initial);
     setCwd(newConvCwd ?? "");
     setTitle("");
+    setRoleOverride(null);
   }, [newConvOpen, newConvEnv, newConvCwd, envRows]);
 
   const row = envRows.find((e) => e.name === env);
@@ -40,10 +45,12 @@ export function NewConversationDialog() {
   const matchedWs = workspaces.find((w) => w.cwd === effectiveCwd.replace(/\/+$/, "")) ?? workspaces[0];
   const offline = row?.status ? !row.status.ok : false;
   const existing = conversations.filter((c) => c.env === env).length;
+  const role = roleOverride ?? matchedWs?.role ?? "";
+  const roleSelectId = "nc-role";
 
   const submit = async () => {
     if (!env || creating) return;
-    const id = await createConversation(env, cwd.trim() || undefined, title.trim() || undefined);
+    const id = await createConversation(env, cwd.trim() || undefined, title.trim() || undefined, role || undefined);
     if (id !== null) setNewConvOpen(false);
   };
 
@@ -137,6 +144,24 @@ export function NewConversationDialog() {
               ) : (
                 "该环境没有配置默认目录，建议填一个绝对路径"
               )}
+            </FieldHint>
+          </div>
+
+          <div>
+            <FieldLabel htmlFor={roleSelectId}>角色</FieldLabel>
+            <Select
+              id={roleSelectId}
+              value={role}
+              onChange={(e) => setRoleOverride(e.target.value as "" | RoleName)}
+            >
+              {roleOptions(bootstrap?.roles).map((r) => (
+                <option key={r.value} value={r.value}>{r.label}</option>
+              ))}
+            </Select>
+            <FieldHint>
+              {matchedWs?.role && roleOverride === null
+                ? <>沿用目录 <code className="pg-num text-foreground/70">{matchedWs.name || matchedWs.cwd}</code> 的默认角色</>
+                : "套用角色的模型 / 思考强度 / 指令；scout 与 reviewer 为只读（没有 write / edit）。"}
             </FieldHint>
           </div>
 

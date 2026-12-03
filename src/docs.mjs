@@ -3,9 +3,9 @@
  *
  * 三份 session 级文档 + 一份会话级文档：
  *   1. ConvMetaDoc         (foreman.conv-meta)     —— 会话与环境、cwd、标题、归档状态映射（与创建、/cd、fork 同步）
- *   2. AsksDoc             (foreman.asks)          —— 进行中的跨环境提问 / ask_teacher 账本，供 ask_peer 做防环与限深检查
+ *   2. AsksDoc             (foreman.asks)          —— 进行中的跨环境提问 / ask_teacher / spawn 子会话账本，供 ask_peer 做防环与限深检查
  *   3. McpIdempotencyDoc   (foreman.mcp-idempotency) —— MCP foreman_run 的 requestId 幂等表（LRU）
- *   4. SessionStateDoc     (foreman.session-state)  —— 会话级引擎状态机：mode / worktree / plan / decision / artifacts
+ *   4. SessionStateDoc     (foreman.session-state)  —— 会话级引擎状态机：mode / role / worktree / plan / decision / artifacts
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -73,6 +73,7 @@ export const SessionStateDoc = defineDoc({
   fork: "initial",
   initial: () => ({
     mode: "execute",
+    role: null,
     worktreePath: null,
     worktreeBranch: null,
     submittedPlan: null,
@@ -212,6 +213,15 @@ export async function appendAskInTx(tx, record) {
     }
   }
   return doc.items[key];
+}
+
+/** 在已打开的事务内删除一条 ask 记录（spawn / ask_peer 登记后续失败需要回滚占位时使用），同步维护 order */
+export async function removeAskInTx(tx, askId) {
+  const doc = await tx.doc(AsksDoc);
+  const key = String(askId);
+  delete doc.items[key];
+  const at = doc.order.indexOf(key);
+  if (at >= 0) doc.order.splice(at, 1);
 }
 
 /** 读写 AsksDoc 的助手 */

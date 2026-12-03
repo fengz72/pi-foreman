@@ -10,6 +10,7 @@
 import { homedir } from "node:os";
 import { basename, dirname, join, isAbsolute, resolve } from "node:path";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, renameSync } from "node:fs";
+import { VALID_ROLES } from "./roles.mjs";
 
 export const ENV_VAR_DATA_DIR = "PI_FOREMAN_DATA_DIR";
 export const ENV_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/;
@@ -64,6 +65,8 @@ export function deriveEnv(envName, envCfg, dir = dataDir()) {
 const DEFAULT_PEER = Object.freeze({
   allowAgentTool: true,
   maxDepth: 2,
+  maxSpawnDepth: 1,
+  maxSpawnsPerConv: 8,
 });
 
 const DEFAULTS = Object.freeze({
@@ -73,6 +76,7 @@ const DEFAULTS = Object.freeze({
   defaultModel: { provider: null, modelId: null },
   providerExtensions: [],
   peer: { ...DEFAULT_PEER },
+  roles: {},
   harness: { settings: null },
   hosts: { local: { type: "local" } },
   environments: {},
@@ -248,6 +252,7 @@ export function loadConfig(dir = dataDir()) {
       },
       providerExtensions: Array.isArray(raw.providerExtensions) ? raw.providerExtensions : [],
       peer: { ...DEFAULT_PEER, ...(raw.peer ?? {}) },
+      roles: raw.roles && typeof raw.roles === "object" ? raw.roles : {},
       harness: { settings: raw.harness?.settings ?? null },
       hosts,
       environments: { ...(raw.environments ?? {}) },
@@ -333,6 +338,54 @@ export function validateConfig(cfg) {
     }
   }
 
+  // 角色预设：workspace 默认角色 + roles.<role> 覆盖
+  for (const [name, env] of Object.entries(cfg.environments ?? {})) {
+    for (const ws of Array.isArray(env?.workspaces) ? env.workspaces : []) {
+      if (ws?.role !== undefined && !VALID_ROLES.includes(ws.role)) {
+        errors.push(`${name}: workspace role 必须是 ${VALID_ROLES.join(" / ")}`);
+      }
+    }
+  }
+  if (cfg.roles !== undefined && cfg.roles !== null) {
+    if (!cfg.roles || typeof cfg.roles !== "object" || Array.isArray(cfg.roles)) {
+      errors.push("roles 必须是对象（scout / worker / reviewer → { model?, thinkingLevel?, readOnly?, instructions? }）");
+    } else {
+      for (const [role, preset] of Object.entries(cfg.roles)) {
+        if (!VALID_ROLES.includes(role)) {
+          errors.push(`roles.${role}: 未知角色，必须是 ${VALID_ROLES.join(" / ")}`);
+          continue;
+        }
+        if (!preset || typeof preset !== "object" || Array.isArray(preset)) {
+          errors.push(`roles.${role} 必须是对象`);
+          continue;
+        }
+        if (preset.model !== undefined) {
+          const m = preset.model;
+          if (!m || typeof m !== "object" || typeof m.provider !== "string" || typeof m.modelId !== "string") {
+            errors.push(`roles.${role}.model 必须是 { provider: string, modelId: string }`);
+          }
+        }
+        if (preset.thinkingLevel !== undefined && typeof preset.thinkingLevel !== "string") {
+          errors.push(`roles.${role}.thinkingLevel 必须是字符串`);
+        }
+        if (preset.readOnly !== undefined && typeof preset.readOnly !== "boolean") {
+          errors.push(`roles.${role}.readOnly 必须是布尔值`);
+        }
+        if (preset.instructions !== undefined && typeof preset.instructions !== "string") {
+          errors.push(`roles.${role}.instructions 必须是字符串`);
+        }
+      }
+    }
+  }
+  if (cfg.peer?.maxSpawnDepth !== undefined
+    && (!Number.isInteger(cfg.peer.maxSpawnDepth) || cfg.peer.maxSpawnDepth < 0)) {
+    errors.push("peer.maxSpawnDepth 必须是非负整数");
+  }
+  if (cfg.peer?.maxSpawnsPerConv !== undefined
+    && (!Number.isInteger(cfg.peer.maxSpawnsPerConv) || cfg.peer.maxSpawnsPerConv < 1)) {
+    errors.push("peer.maxSpawnsPerConv 必须是正整数");
+  }
+
   for (const f of ["provider", "modelId"]) {
     if (cfg.defaultModel?.[f] !== undefined && cfg.defaultModel[f] !== null && typeof cfg.defaultModel[f] !== "string") {
       errors.push(`defaultModel.${f} 必须是字符串`);
@@ -402,6 +455,12 @@ export function normalizeWorkspaceInput(input) {
   }
   if (typeof input?.thinkingLevel === "string" && input.thinkingLevel.trim()) {
     ws.thinkingLevel = input.thinkingLevel.trim();
+  }
+  // 默认角色预设（scout / worker / reviewer）：只读角色会物理移除 write / edit
+  if (input?.role !== undefined && input?.role !== null && String(input.role).trim() !== "") {
+    const role = String(input.role).trim();
+    if (!VALID_ROLES.includes(role)) throw new Error(`workspace role 必须是 ${VALID_ROLES.join(" / ")}`);
+    ws.role = role;
   }
   const skills = uniqStrings(input?.skills);
   if (skills) ws.skills = skills;

@@ -7,7 +7,7 @@ import type {
   EnvironmentConfig, EnvironmentListResponse, EnvironmentMutationResponse,
   EnvStatusView, EntryView, ExecView, ForkResponse, HostConfig, HostRowView,
   ListDirResponse, LocalSkillInfo, LoginStartResponse, ModelsResponse, PromptTemplate,
-  ProviderAuthView, ReadFileResponse, ReadRawFileResponse, ResetResponse, SshConfigHost,
+  ProviderAuthView, ReadFileResponse, ReadRawFileResponse, ResetResponse, RoleName, SshConfigHost,
   SubmitResponse, TrustScanResponse, UsageStateView, WorkspaceConfig, WorkspaceSkillsResponse, WriteFileResponse,
 } from "./types";
 
@@ -74,6 +74,8 @@ export const api = {
   // ── 会话 ──
   createConversation: (env: string, opts?: {
     cwd?: string; title?: string; model?: { provider: string; modelId: string }; thinkingLevel?: string;
+    /** 角色预设（scout / worker / reviewer），缺省沿用目录默认角色 */
+    role?: RoleName;
   }) =>
     request<CreateConversationResponse>("POST", "/api/conversations", { env, ...opts }),
   renameConversation: (conversationId: number, title: string) =>
