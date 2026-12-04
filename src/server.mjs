@@ -15,7 +15,8 @@ import { WebSocketServer } from "ws";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { Hub } from "./hub.mjs";
 import { handleMcpHttpRequest } from "./mcp.mjs";
-import { AsksDoc } from "./docs.mjs";
+import { AsksDoc, onAsksChanged } from "./docs.mjs";
+import { cancelPeerMessage, getRoster, sendPeerMessage } from "./intercom.mjs";
 import { applyModeToolsInTx } from "./tasks/mode-tools.mjs";
 import {
   ENV_NAME_PATTERN, ENV_WRITABLE_FIELDS, HOST_WRITABLE_FIELDS, getEnvWorkspaces, isHostTrusted,
@@ -357,6 +358,18 @@ export async function startServer(deps) {
     error: "写配置、认证登录与重载只允许本机（127.0.0.1）或携带有效 FOREMAN_TOKEN 的请求访问。",
   });
 
+  async function readConversationAsks(convId) {
+    const snap = await harness.snapshot(AsksDoc, ctx);
+    const items = Object.values(snap?.items ?? {}).filter(Boolean);
+    const order = new Map((Array.isArray(snap?.order) ? snap.order : []).map((id, i) => [String(id), i]));
+    const rank = (a) => (a.createdAt ?? Number.MAX_SAFE_INTEGER) * 1000 + (order.get(String(a.id)) ?? 999);
+    return items
+      .filter((a) => Number(a.fromConversationId) === convId || Number(a.toConversationId) === convId)
+      .sort((a, b) => rank(a) - rank(b))
+      .map((a) => projectAskRecord(a, { answerLimit: 4000 }))
+      .filter(Boolean);
+  }
+
   // ── WebSocket 订阅处理 ──────────────────────────────────────────────────────
   async function subscribeWsChannel(ws, channel) {
     if (!channel || typeof channel !== "string") return;
@@ -371,6 +384,29 @@ export async function startServer(deps) {
 
     if (channel === "models") {
       ws.__subs.set(channel, () => {});
+      return;
+    }
+
+    const asksChMatch = channel.match(/^asks:(\d+)$/);
+    if (asksChMatch) {
+      const convId = Number(asksChMatch[1]);
+      let disposed = false;
+      let seq = 0;
+      const push = async () => {
+        const cur = ++seq;
+        try {
+          const asks = await readConversationAsks(convId);
+          if (!disposed && cur === seq) {
+            sendWs(ws, { type: "event", channel, data: { ok: true, conversationId: convId, asks } });
+          }
+        } catch { /* ignore */ }
+      };
+      const offListener = onAsksChanged(() => { void push(); });
+      ws.__subs.set(channel, () => {
+        disposed = true;
+        offListener();
+      });
+      await push();
       return;
     }
 
@@ -757,6 +793,17 @@ export async function startServer(deps) {
         if (!cfg.environments?.[name]) return json(res, 404, { error: `未知环境: ${name}` });
         const body = await readBody(req);
         try {
+          if (body?.createIfMissing === true) {
+            const targetCwd = normalizeWorkspaceCwd(body?.cwd);
+            if (targetCwd) {
+              const execEnv = await envs.envAsync(name, cfg.environments[name].cwd ?? "/");
+              const mk = await execEnv.createDir(targetCwd, { recursive: true }, ctx);
+              if (!mk.ok) {
+                noteEnvFailure(name, mk.error ?? "创建目录失败");
+                return json(res, 400, { error: mk.error?.message ?? mk.error?.code ?? "创建目录失败" });
+              }
+            }
+          }
           const next = upsertWorkspace(cfg, name, body, dir);
           cfg.environments = next.environments;
           envs.replaceConfig(cfg.hosts, cfg.environments);
@@ -954,23 +1001,50 @@ export async function startServer(deps) {
         return json(res, 200, { ok: true, conversationId: convId });
       }
 
-      // 会话的咨询时间线（ask_peer / ask_teacher 账本）
+      // 会话的协作时间线（intercom / ask_teacher / spawn 账本）
       const asksMatch = path.match(/^\/api\/conversations\/(\d+)\/asks$/);
       if (asksMatch && req.method === "GET") {
         const convId = Number(asksMatch[1]);
         if (!index.get(convId) && !(await harness.conversation(convId, ctx))) {
           return json(res, 404, { error: `会话 ${convId} 不存在` });
         }
-        const snap = await harness.snapshot(AsksDoc, ctx);
-        const items = Object.values(snap?.items ?? {}).filter(Boolean);
-        const order = new Map((Array.isArray(snap?.order) ? snap.order : []).map((id, i) => [String(id), i]));
-        const rank = (a) => (a.createdAt ?? Number.MAX_SAFE_INTEGER) * 1000 + (order.get(String(a.id)) ?? 999);
-        const asks = items
-          .filter((a) => Number(a.fromConversationId) === convId || Number(a.toConversationId) === convId)
-          .sort((a, b) => rank(a) - rank(b))
-          .map((a) => projectAskRecord(a, { answerLimit: 4000 }))
-          .filter(Boolean);
+        const asks = await readConversationAsks(convId);
         return json(res, 200, { ok: true, conversationId: convId, asks });
+      }
+
+      // ---- Intercom 会话间通信（花名册 / 发送 / 撤回）----
+      if (path === "/api/intercom/roster" && req.method === "GET") {
+        const envFilter = url.searchParams.get("env") || null;
+        const selfParam = url.searchParams.get("selfId");
+        const selfId = selfParam !== null && selfParam !== "" ? Number(selfParam) : null;
+        const roster = await getRoster({ cfg, harness, index, ctx, envFilter, selfId });
+        return json(res, 200, { ok: true, ...roster });
+      }
+
+      if (path === "/api/intercom/send" && req.method === "POST") {
+        if (!canWrite) return denyRemote(res);
+        const body = await readBody(req);
+        const fromId = body?.fromConversationId !== undefined && body?.fromConversationId !== null
+          ? Number(body.fromConversationId)
+          : null;
+        const result = await sendPeerMessage(
+          { cfg, harness, index, models: currentModels, ctx },
+          {
+            fromConversationId: Number.isFinite(fromId) ? fromId : null,
+            to: body?.to,
+            message: body?.message,
+            delivery: body?.delivery ?? "followUp",
+            source: "human-ui",
+          },
+        );
+        return json(res, result.ok ? 200 : 400, result);
+      }
+
+      if (path === "/api/intercom/cancel" && req.method === "POST") {
+        if (!canWrite) return denyRemote(res);
+        const body = await readBody(req);
+        const result = await cancelPeerMessage({ harness, ctx }, { messageId: body?.messageId });
+        return json(res, 200, result);
       }
 
       const entriesMatch = path.match(/^\/api\/conversations\/(\d+)\/entries$/);

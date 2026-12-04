@@ -166,6 +166,10 @@ interface AppStore {
   workspaceModalTarget: { env: string; workspace?: WorkspaceConfig } | null;
   openWorkspaceSettings: (env: string, workspace?: WorkspaceConfig) => void;
   closeWorkspaceSettings: () => void;
+  intercomOpen: boolean;
+  setIntercomOpen: (open: boolean) => void;
+  openIntercom: () => void;
+  closeIntercom: () => void;
 
   globalStatus: WsStatus;
 }
@@ -666,6 +670,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const [editEnvTarget, setEditEnvTarget] = useState<EnvRow | null>(null);
   const [addEnvInitialHost, setAddEnvInitialHost] = useState<string | null>(null);
   const [workspaceModalTarget, setWorkspaceModalTarget] = useState<{ env: string; workspace?: WorkspaceConfig } | null>(null);
+  const [intercomOpen, setIntercomOpen] = useState(false);
 
   const openNewConv = useCallback((env?: string | null, cwd?: string | null) => {
     setNewConvEnv(env ?? null);
@@ -686,6 +691,9 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
   const closeWorkspaceSettings = useCallback(() => {
     setWorkspaceModalTarget(null);
   }, []);
+
+  const openIntercom = useCallback(() => setIntercomOpen(true), []);
+  const closeIntercom = useCallback(() => setIntercomOpen(false), []);
 
   const globalStatus = envs.status;
 
@@ -710,6 +718,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     newConvOpen, setNewConvOpen, newConvEnv, newConvCwd, openNewConv,
     addEnvOpen, setAddEnvOpen, editEnvTarget, addEnvInitialHost, openAddEnv,
     workspaceModalTarget, openWorkspaceSettings, closeWorkspaceSettings,
+    intercomOpen, setIntercomOpen, openIntercom, closeIntercom,
     globalStatus,
   }), [
     bootstrap, bootstrapError, reloadBootstrap,
@@ -729,6 +738,7 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
     newConvOpen, newConvEnv, newConvCwd, openNewConv,
     addEnvOpen, editEnvTarget, addEnvInitialHost, openAddEnv,
     workspaceModalTarget, openWorkspaceSettings, closeWorkspaceSettings,
+    intercomOpen, openIntercom, closeIntercom,
     globalStatus,
   ]);
 

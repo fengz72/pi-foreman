@@ -14,11 +14,11 @@ src/server.mjs ── HTTP/SSE 桥（20 端点：16 REST + 4 SSE）
    ▼
 src/harness.mjs ── openFleet()
    │   ├── pi-durable Harness（单进程，单 SQLite）
-   │   ├── ConversationIndex（conversationId ↔ 环境/cwd，JSON sidecar）
-   │   └── createFleetRegistry() = 内置任务 + CodingTools + PeerExtension
+   │   ├── DurableConvIndex（conversationId ↔ 环境/cwd，SQLite ConvMetaDoc）
+   │   └── createFleetRegistry() = CodingTools + IntercomExtension + Workspace/Mode/Teacher/Spawn
    │
-   ├── src/tasks/ask-peer.mjs   跨环境问答 durable Task（CLI `foreman ask` 同步版）
-   ├── src/tasks/peer-tools.mjs ask_peer parked tool + list_envs + 拓扑 section（agent 自主协作）
+   ├── src/intercom.mjs         统一会话间通信（intercom 工具 / IntercomAskTask / roster / send / steer / silent / cancel）
+   ├── src/mcp-clients.mjs      宿主机 MCP Client 桥接 + 内置 pi-web-access（web_search / fetch_content）
    ├── src/envs.mjs             EnvManager：Connection + ExecutionEnv 双层缓存
    │        └── @earendil-works/pi-env ── SSH ──> 远端 daemon（musl 静态 2MB）
    ├── src/stores.mjs           pi 的 auth.json / models-store.json 适配器
@@ -47,28 +47,28 @@ src/harness.mjs ── openFleet()
               （每次 commit 推完整 ConversationView 快照）
 ```
 
-### 跨环境问答（标志性能力，D-20）
+### 跨会话协作（`intercom`）
 ```
-GUI：用户 /name 给 B 的会话起名 → 在 A 的输入框写「@名字 问题」
-   → composer 把 @名字 解析成 {env, conversationId}，消息末尾追加宿主注释
-   → A 的 agent 调 ask_peer(targetConversationId)  ← peer-tools.mjs
-        1. 防环/限深：读 AsksDoc 里 status=waiting 的记录（maxDepth 默认 2）
-        2. handle.admit(tx, {…, notify:{taskId, key:"answered"}}) 与 sleep 同一 commit → park
-        3. B 的会话像收到普通 user 消息一样回答 → submission settle → SubmissionSettled 唤醒 A 的工具调用
-        4. 答案作为 tool result 回到 A 的上下文（没有「采纳」这一步）
-CLI `foreman ask A B "问题"` 走同一套机制，但用 AskPeer durable Task（ask-peer.mjs）
+GUI：用户 /name 命名会话 → 在 A 输入框写「@名字 …」（或 `/send` / `/steer` / `/note` / `Cmd+Shift+M` 面板直发）
+   → composer 解析 `@名字` 为目标会话 ID，引导 A 的 agent 调 `intercom`（src/intercom.mjs）
+        - action="roster"  ：读 LiveDoc + InboxDoc，返回所有会话实时状态（idle/thinking/tool:...）与排队数
+        - action="send"    ：非阻塞投递（followUp 排队执行 / steer 仅运行中纠偏 / silent 通过 type="write" 零唤醒写上下文）
+        - action="ask"     ：防环/限深检查 + handle.admit(input, notify) 与 sleep 同 commit → park 等 SubmissionSettled
+        - action="cancel"  ：harness.abortSubmission 撤回尚未消费的排队消息
+   → 对端落库为专属 `foreman.intercom` / `foreman.intercom.note` 条目，前端渲染为可跳转 Intercom 卡片，AsksDoc 经 WS `asks:<id>` 实时推送
+CLI `foreman ask A B "问题"` 走同文件内的 `askPeerSync` / `IntercomAskTask`（durable Task）。
 
-CLI / 测试同步版（AskPeer Task）：
-   1. harness.commit(tx => tx.createTask(AskPeer, input, {ownership:conversation, conversationId: A}))
-   2. AskPeer.deliver:
+CLI / 同步 Task 路径（IntercomAskTask）：
+   1. harness.commit(tx => tx.createTask(IntercomAskTask, input, {ownership:conversation, conversationId: A}))
+   2. IntercomAskTask.deliver:
         handle = runtime.conversation(B)          ← 无所有权检查（实测）
         runtime.commit(tx => {
             handle.admit(tx, {…, requestId, notify:{taskId, key}})   ← 🔴 与 sleep 同一 commit
             return {status:"sleeping", signals:[SubmissionSettled.key(key)], until}
         })
-   3. B 的 conversation 收到普通 user 消息 → B 的 agent 正常回答 → submission settle
+   3. B 的 conversation 收到 `foreman.intercom` 条目 → B 的 agent 正常回答 → submission settle
    4. settle 的同一数据库事务里投递 SubmissionSettled → A 的 task 唤醒
-   5. AskPeer.collect: 读信号 → 记 answerEntryId → terminal completed
+   5. collectSyncAsk: 读信号 → 记 answerEntryId → terminal completed
    6. 宿主 harness.commit(tx => tx.entry(answerEntryId))   ← tx.entry 是跨会话的
 ```
 

@@ -1,17 +1,16 @@
 /**
- * 面板：当前会话的协作时间线（AsksDoc 账本）。
+ * 面板：当前会话的协作时间线（AsksDoc 账本，支持 WS 实时推送与排队取消）。
  *
- * 展示 ask_teacher（向 codex / gemini 顾问提问）、ask_peer（跨环境向其他会话提问）与
- * spawn（派发并行子会话，可带角色 / 独立 worktree）三类记录：
- * 状态胶囊（等待中 / 已回答 / 失败）、对方、问题摘要、回答或错误摘要、耗时，以及手动刷新。
- * 数据来自本地 SQLite 的 AsksDoc（GET /api/conversations/:id/asks），不依赖远端环境在线。
+ * 展示 intercom（会话间协同：ask / followUp / steer / silent）、ask_teacher（向 codex / gemini 顾问提问）与
+ * spawn（派发并行子会话，可带角色 / 独立 worktree）三类记录。
  */
 import { useCallback, useEffect, useState } from "react";
 import {
-  ArrowRightIcon, GitForkIcon, GraduationCapIcon, LoaderIcon, MessagesSquareIcon, RefreshCwIcon, TriangleAlertIcon,
+  ArrowRightIcon, BanIcon, GitForkIcon, GraduationCapIcon, LoaderIcon, MessagesSquareIcon, RefreshCwIcon, TriangleAlertIcon,
 } from "lucide-react";
 import { api, ApiRequestError } from "@/api/client";
-import type { AskRecordDto } from "@/api/types";
+import type { AskRecordDto, ConversationAsksResponse } from "@/api/types";
+import { wsClient } from "@/api/ws";
 import { StatusDot, Placeholder } from "@/components/common/status";
 import { Button } from "@/components/ui/button";
 import { duration, oneLine, relTimeShort } from "@/lib/format";
@@ -20,8 +19,11 @@ import { cn } from "@/lib/utils";
 import { useApp } from "@/state/app-store";
 
 const STATUS_META: Record<string, { label: string; tone: Tone }> = {
-  waiting: { label: "等待中", tone: "warn" },
+  queued: { label: "排队中", tone: "brand" },
+  waiting: { label: "等待答复", tone: "warn" },
+  delivered: { label: "已送达", tone: "ok" },
   answered: { label: "已回答", tone: "ok" },
+  cancelled: { label: "已取消", tone: "muted" },
   failed: { label: "失败", tone: "bad" },
 };
 
@@ -29,17 +31,20 @@ function statusMeta(status: string | undefined) {
   return STATUS_META[status ?? ""] ?? { label: status ?? "未知", tone: "muted" as Tone };
 }
 
-/** ask_teacher: codex / gemini；ask_peer / spawn → env（#conv） */
 function counterpart(ask: AskRecordDto): string {
   if (ask.kind === "teacher") return ask.who ?? "teacher";
   const target = ask.toEnv ?? "peer";
   return ask.toConversationId !== undefined ? `${target} #${ask.toConversationId}` : target;
 }
 
-/** spawn → #12 (scout) · worktree */
 function spawnTitle(ask: AskRecordDto): string {
   const to = ask.toConversationId !== undefined ? `#${ask.toConversationId}` : (ask.toEnv ?? "…");
   return `spawn${ask.role ? ` (${ask.role})` : ""} → ${to}${ask.worktreePath ? " · worktree" : ""}`;
+}
+
+function intercomTitle(ask: AskRecordDto): string {
+  const mode = ask.deliveryMode ?? "ask";
+  return `intercom:${mode} → ${counterpart(ask)}`;
 }
 
 function KindIcon({ kind }: { kind: string }) {
@@ -48,7 +53,19 @@ function KindIcon({ kind }: { kind: string }) {
   return <MessagesSquareIcon className="text-peer/80 size-3.5 shrink-0" />;
 }
 
-function AskCard({ ask }: { ask: AskRecordDto }) {
+function AskCard({
+  ask,
+  activeConvId,
+  onJump,
+  onCancel,
+  cancelling,
+}: {
+  ask: AskRecordDto;
+  activeConvId: number;
+  onJump: (convId: number, env?: string) => void;
+  onCancel: (id: string) => void;
+  cancelling: boolean;
+}) {
   const meta = statusMeta(ask.status);
   const direction = ask.kind === "spawn"
     ? `#${ask.fromConversationId ?? "?"} ↓ 派发子会话 #${ask.toConversationId ?? "?"}`
@@ -58,17 +75,22 @@ function AskCard({ ask }: { ask: AskRecordDto }) {
       ? `${ask.fromEnv ?? "?"} #${ask.fromConversationId} → ${ask.toEnv ?? "?"} #${ask.toConversationId}`
       : null;
 
+  const peerConvId = ask.fromConversationId === activeConvId ? ask.toConversationId : ask.fromConversationId;
+  const peerEnv = ask.fromConversationId === activeConvId ? ask.toEnv : ask.fromEnv;
+  const canJump = ask.kind !== "teacher" && peerConvId !== undefined && peerConvId !== activeConvId;
+  const canCancel = ask.kind === "intercom" && (ask.status === "queued" || ask.status === "waiting") && ask.targetSubmissionId !== undefined;
+
   return (
     <li className="border-line bg-surface/40 rounded-md border px-2.5 py-2">
       <div className="flex items-center gap-1.5">
         <KindIcon kind={ask.kind} />
-        <span className="text-foreground/85 min-w-0 shrink text-[11.5px] font-medium">
+        <span className="text-foreground/85 min-w-0 flex-1 truncate text-[11.5px] font-medium">
           {ask.kind === "teacher"
             ? `ask_teacher: ${counterpart(ask)}`
-            : ask.kind === "spawn" ? spawnTitle(ask) : `ask_peer → ${counterpart(ask)}`}
+            : ask.kind === "spawn" ? spawnTitle(ask) : intercomTitle(ask)}
         </span>
-        <span className={cn("ml-auto inline-flex items-center gap-1 rounded px-1.5 py-px text-[10px]", toneText[meta.tone])}>
-          <StatusDot tone={meta.tone} size="sm" live={ask.status === "waiting"} />
+        <span className={cn("shrink-0 inline-flex items-center gap-1 rounded px-1.5 py-px text-[10px]", toneText[meta.tone])}>
+          <StatusDot tone={meta.tone} size="sm" live={ask.status === "waiting" || ask.status === "queued"} />
           {meta.label}
         </span>
       </div>
@@ -88,7 +110,7 @@ function AskCard({ ask }: { ask: AskRecordDto }) {
       )}
 
       <p className="text-foreground/85 mt-1.5 line-clamp-3 text-[11.5px] whitespace-pre-wrap break-words">
-        {ask.question ? oneLine(ask.question, 280) : "（无问题文本）"}
+        {ask.question ? oneLine(ask.question, 280) : "（无内容）"}
       </p>
 
       {ask.answer && (
@@ -107,17 +129,39 @@ function AskCard({ ask }: { ask: AskRecordDto }) {
         {ask.createdAt !== undefined && ask.createdAt !== null && (
           <span title={new Date(ask.createdAt).toLocaleString()}>{relTimeShort(ask.createdAt)}</span>
         )}
+        <span className="flex-1" />
+        {canJump && (
+          <button
+            type="button"
+            onClick={() => onJump(peerConvId, peerEnv)}
+            className="text-peer hover:underline"
+          >
+            打开 #{peerConvId}
+          </button>
+        )}
+        {canCancel && (
+          <button
+            type="button"
+            disabled={cancelling}
+            onClick={() => onCancel(ask.id)}
+            className="text-bad inline-flex items-center gap-0.5 hover:underline disabled:opacity-50"
+          >
+            <BanIcon className="size-2.5" />
+            {cancelling ? "取消中…" : "取消"}
+          </button>
+        )}
       </div>
     </li>
   );
 }
 
 export function AsksPanel() {
-  const { activeConvId, conversations } = useApp();
+  const { activeConvId, conversations, openConversation, notify } = useApp();
   const activeConv = conversations.find((c) => c.conversationId === activeConvId);
   const [state, setState] = useState<{ loading: boolean; asks: AskRecordDto[]; error: string | null }>({
     loading: false, asks: [], error: null,
   });
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (activeConvId === null) {
@@ -137,7 +181,37 @@ export function AsksPanel() {
     }
   }, [activeConvId]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    if (activeConvId === null) return;
+    return wsClient.subscribe(`asks:${activeConvId}`, (raw) => {
+      const msg = raw as Partial<ConversationAsksResponse>;
+      if (msg && Array.isArray(msg.asks)) {
+        setState({ loading: false, asks: msg.asks, error: null });
+      }
+    });
+  }, [activeConvId, load]);
+
+  const handleJump = (convId: number, env?: string) => {
+    const found = conversations.find((c) => c.conversationId === convId);
+    openConversation(found ?? { conversationId: convId, env: env ?? "local" });
+  };
+
+  const handleCancel = async (messageId: string) => {
+    setCancellingId(messageId);
+    try {
+      const res = await api.intercomCancel(messageId);
+      notify({
+        tone: res.ok ? "ok" : "warn",
+        title: res.ok ? "已取消排队消息" : "无法取消",
+        detail: res.error,
+      });
+    } catch (e) {
+      notify({ tone: "bad", title: "取消失败", detail: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setCancellingId(null);
+    }
+  };
 
   const header = (
     <div className="border-line bg-surface/40 flex shrink-0 items-center gap-2 border-b px-2.5 py-1.5">
@@ -167,7 +241,7 @@ export function AsksPanel() {
         <Placeholder
           icon={<MessagesSquareIcon className="size-5" />}
           title="还没有选中的会话"
-          detail="在左栏打开一个会话，这里会显示它发起或收到的 ask_teacher / ask_peer / spawn 记录。"
+          detail="在左栏打开一个会话，这里会显示它发起或收到的 intercom / ask_teacher / spawn 记录。"
         />
       </section>
     );
@@ -186,12 +260,21 @@ export function AsksPanel() {
       ) : state.asks.length === 0 ? (
         <Placeholder
           icon={<MessagesSquareIcon className="size-5" />}
-          title="这个会话还没有咨询记录"
-          detail="Agent 调用 ask_teacher（向 codex / gemini 顾问提问）、ask_peer（向其他环境 / 会话提问）或 spawn（派发并行子会话）后，会按时间线显示在这里。"
+          title="这个会话还没有协作记录"
+          detail="调用 intercom（会话间通信）、ask_teacher（咨询顾问）或 spawn（派发并行子会话）后，会实时显示在这里。"
         />
       ) : (
         <ol className="pg-scroll-y divide-line min-h-0 flex-1 divide-y space-y-1.5 p-2">
-          {state.asks.map((ask) => <AskCard key={ask.id} ask={ask} />)}
+          {state.asks.map((ask) => (
+            <AskCard
+              key={ask.id}
+              ask={ask}
+              activeConvId={activeConvId}
+              onJump={handleJump}
+              onCancel={handleCancel}
+              cancelling={cancellingId === ask.id}
+            />
+          ))}
         </ol>
       )}
     </section>

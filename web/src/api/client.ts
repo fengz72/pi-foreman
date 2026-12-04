@@ -2,11 +2,11 @@
  * REST 客户端（v2）。
  */
 import type {
-  ApiError, AskRecordDto, BootstrapResponse, CompactResponse, ConfigureRequest,
-  ConfigureResponse, CreateConversationResponse, DeployResponse,
+  ApiError, BootstrapResponse, CompactResponse, ConfigureRequest,
+  ConfigureResponse, ConversationAsksResponse, CreateConversationResponse, DeployResponse,
   EnvironmentConfig, EnvironmentListResponse, EnvironmentMutationResponse,
   EnvStatusView, EntryView, ExecView, ForkResponse, HostConfig, HostRowView,
-  ListDirResponse, LocalSkillInfo, LoginStartResponse, ModelsResponse, PromptTemplate,
+  IntercomRosterResponse, IntercomSendResponse, ListDirResponse, LocalSkillInfo, LoginStartResponse, ModelsResponse, PromptTemplate,
   ProviderAuthView, ReadFileResponse, ReadRawFileResponse, ResetResponse, RoleName, SshConfigHost,
   SubmitResponse, TrustScanResponse, UsageStateView, WorkspaceConfig, WorkspaceSkillsResponse, WriteFileResponse,
 } from "./types";
@@ -90,9 +90,17 @@ export const api = {
     request<SubmitResponse>("POST", `/api/conversations/${conversationId}/messages`, { content }),
   abort: (conversationId: number) =>
     request<{ ok: boolean }>("POST", `/api/conversations/${conversationId}/abort`),
-  /** 会话的咨询时间线（ask_peer / ask_teacher 账本） */
+  /** 会话的协作时间线（intercom / ask_teacher / spawn 账本） */
   fetchConversationAsks: (conversationId: number) =>
-    request<{ ok: boolean; conversationId: number; asks: AskRecordDto[] }>("GET", `/api/conversations/${conversationId}/asks`),
+    request<ConversationAsksResponse>("GET", `/api/conversations/${conversationId}/asks`),
+
+  // ── Intercom 会话间通信 ──
+  intercomRoster: (opts?: { env?: string; selfId?: number }) =>
+    request<IntercomRosterResponse>("GET", `/api/intercom/roster${q(opts ?? {})}`),
+  intercomSend: (params: { fromConversationId?: number; to: string; message: string; delivery?: "followUp" | "steer" | "silent" }) =>
+    request<IntercomSendResponse>("POST", "/api/intercom/send", params),
+  intercomCancel: (messageId: string) =>
+    request<{ ok: boolean; messageId: string; outcome: string; error?: string }>("POST", "/api/intercom/cancel", { messageId }),
   compact: (conversationId: number, instructions?: string) =>
     request<CompactResponse>("POST", `/api/conversations/${conversationId}/compact`, instructions === undefined ? {} : { instructions }),
   reset: (conversationId: number, handoff?: string) =>
@@ -142,7 +150,7 @@ export const api = {
 
   // ── 目录与 Skills ──
   localSkills: () => request<{ skills: LocalSkillInfo[] }>("GET", "/api/skills/local"),
-  saveWorkspace: (env: string, ws: WorkspaceConfig & { applyToOpen?: boolean }) =>
+  saveWorkspace: (env: string, ws: WorkspaceConfig & { applyToOpen?: boolean; createIfMissing?: boolean }) =>
     request<{ ok: boolean; workspace: WorkspaceConfig; workspaces: WorkspaceConfig[]; environments: EnvironmentListResponse["environments"] }>(
       "POST", `/api/environments/${encodeURIComponent(env)}/workspaces`, ws,
     ),

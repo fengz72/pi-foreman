@@ -6,11 +6,11 @@
  *   2. v1 → v2 配置自动迁移与 Host 去重
  *   3. Local 执行、fs 列表、exec、/cd cwd 持久化、会话改名与条目分页
  *   4. 单连接 WebSocket 多路复用（envs/models/conv:<id>）
- *   5. Agent 自主 ask_peer parked tool（按 targetConversationId 精确投递）挂起与信号唤醒
+ *   5. Agent 自主 intercom(action="ask") parked tool 精确投递、防空新会话与自定义条目投影
  *   5b. 默认标题的会话首条消息自动起名
  */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
@@ -213,7 +213,7 @@ try {
 
     if (enableAskPeerScenario && isEnvA && last?.role === "user" && lastText.includes("USE_ASK_PEER")) {
       return fauxAssistantMessage(
-        [fauxToolCall("ask_peer", { targetConversationId: askPeerTargetConvId, question: "PING_FROM_A" })],
+        [fauxToolCall("intercom", { action: "ask", to: `#${askPeerTargetConvId}`, message: "PING_FROM_A" })],
         { stopReason: "toolUse" },
       );
     }
@@ -223,10 +223,10 @@ try {
     if (enableAskPeerScenario && isEnvB && lastText.includes("PING_FROM_A")) {
       return fauxAssistantMessage("PONG_FROM_B");
     }
-    // 同环境但只有当前一个会话：只传 targetEnv 不应新建空白会话，而是直接报错
+    // 同环境但只有当前一个会话：只传 env 名不应新建空白会话，而是直接报错
     if (enableSameEnvNoOtherScenario && isEnvA && last?.role === "user" && lastText.includes("USE_ASK_PEER_SAME_ENV_NONE")) {
       return fauxAssistantMessage(
-        [fauxToolCall("ask_peer", { targetEnv: "env_a", question: "SHOULD_FAIL_NO_OTHER" })],
+        [fauxToolCall("intercom", { action: "ask", to: "env_a", message: "SHOULD_FAIL_NO_OTHER" })],
         { stopReason: "toolUse" },
       );
     }
@@ -236,7 +236,7 @@ try {
     // 同环境两会话互问：发起方（收到 USE_ASK_PEER_SAME_ENV）与对端（收到 PING_SAME_ENV）都在 env_a
     if (enableSameEnvAskScenario && isEnvA && last?.role === "user" && lastText.includes("USE_ASK_PEER_SAME_ENV")) {
       return fauxAssistantMessage(
-        [fauxToolCall("ask_peer", { targetConversationId: askPeerSameEnvTargetConvId, question: "PING_SAME_ENV" })],
+        [fauxToolCall("intercom", { action: "ask", to: `#${askPeerSameEnvTargetConvId}`, message: "PING_SAME_ENV" })],
         { stopReason: "toolUse" },
       );
     }
@@ -378,16 +378,20 @@ try {
     return Object.values(snap?.items ?? {}).find((a) => a.source === "agent-tool" && a.status === "answered") ?? null;
   }, { label: "ask_peer recorded in AsksDoc" });
   // targetEnv 未传，由会话所属环境推导
+  assert.equal(asksSnap.kind, "intercom");
+  assert.equal(asksSnap.deliveryMode, "ask");
   assert.equal(asksSnap.toEnv, "env_b");
   assert.equal(asksSnap.toConversationId, Number(convB.id));
   assert.ok(asksSnap.answer.includes("PONG_FROM_B"));
+  const convBEntries = await api("GET", `/api/conversations/${convB.id}/entries`);
+  assert.ok(convBEntries.json.entries.some((e) => e.kind === "intercom" && e.data?.mode === "ask" && e.data?.fromConversationId === convA));
   enableAskPeerScenario = false;
 
   // ── 5b. 同环境不同会话互问（按会话粒度，不按环境拦截）────────────────────
-  const { askPeer } = await import("../src/tasks/ask-peer.mjs");
-  const selfAsk = await askPeer(
+  const { askPeerSync } = await import("../src/intercom.mjs");
+  const selfAsk = await askPeerSync(
     { harness, index, cfg: loadedCfg, models, ctx: CONTEXT },
-    { fromEnv: "env_a", toEnv: "env_a", fromConversationId: Number(convA), toConversationId: Number(convA), question: "self?" },
+    { fromConversationId: Number(convA), to: `#${convA}`, message: "self?" },
   );
   assert.equal(selfAsk.ok, false, "不能向自己所在会话提问");
   assert.match(selfAsk.error, /自己/);
@@ -481,6 +485,21 @@ try {
   });
   assert.equal(wsSave.status, 200);
   assert.ok(wsSave.json.workspaces.some((w) => w.cwd === wsDir && w.thinkingLevel === "high"));
+
+  const createdWsDir = join(dir, "created-ws", "nested");
+  assert.equal(existsSync(createdWsDir), false);
+  const wsCreateDir = await api("POST", "/api/environments/env_a/workspaces", {
+    cwd: createdWsDir,
+    name: "新建目录",
+    createIfMissing: true,
+  });
+  assert.equal(wsCreateDir.status, 200);
+  assert.equal(existsSync(createdWsDir), true, "createIfMissing=true 应在环境内自动创建嵌套目录");
+  assert.ok(wsCreateDir.json.workspaces.some((w) => w.cwd === wsDir));
+  assert.ok(wsCreateDir.json.workspaces.some((w) => w.cwd === createdWsDir && w.name === "新建目录"));
+  const wsDelCreated = await api("DELETE", `/api/environments/env_a/workspaces?cwd=${encodeURIComponent(createdWsDir)}`);
+  assert.equal(wsDelCreated.status, 200);
+  assert.equal(wsDelCreated.json.workspaces.some((w) => w.cwd === createdWsDir), false);
 
   const wsSkillsRes = await api("GET", `/api/environments/env_a/workspace-skills?cwd=${encodeURIComponent(wsDir)}&refresh=1`);
   assert.equal(wsSkillsRes.status, 200);

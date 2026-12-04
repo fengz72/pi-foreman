@@ -9,7 +9,7 @@
  */
 import { memo, useMemo, useState } from "react";
 import {
-  CheckIcon, ChevronDownIcon, CopyIcon, LayersIcon, LoaderIcon,
+  CheckIcon, ChevronDownIcon, CopyIcon, LayersIcon, LoaderIcon, MessagesSquareIcon,
   RotateCcwIcon, TerminalIcon, InfoIcon, XCircleIcon,
 } from "lucide-react";
 import {
@@ -20,8 +20,9 @@ import {
   type ReasoningMessagePartComponent,
   type TextMessagePartComponent,
 } from "@assistant-ui/react";
-import type { ExecEntryData } from "@/api/types";
+import type { ExecEntryData, IntercomEntryData } from "@/api/types";
 import { cn } from "@/lib/utils";
+import { useApp } from "@/state/app-store";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { MarkdownText } from "@/components/assistant-ui/elements/markdown-text";
 import {
@@ -263,6 +264,57 @@ const ExecMessageCard: DataMessagePartComponent<ExecEntryData> = ({ data }) => {
   );
 };
 
+const INTERCOM_BADGE: Record<string, { label: string; cls: string }> = {
+  ask: { label: "提问 ask", cls: "bg-peer/15 text-peer" },
+  followUp: { label: "派发 send", cls: "bg-brand/15 text-brand" },
+  steer: { label: "纠偏 steer", cls: "bg-warn/15 text-warn" },
+  silent: { label: "静默笔记 silent", cls: "bg-surface-2 text-muted-foreground" },
+};
+
+const IntercomMessageCard: DataMessagePartComponent<IntercomEntryData> = ({ data }) => {
+  const { openConversation } = useApp();
+  if (!data) return null;
+  const badge = INTERCOM_BADGE[data.mode] ?? INTERCOM_BADGE.followUp;
+  const fromId = data.fromConversationId;
+  const fromEnv = data.fromEnv ?? "peer";
+  const fromTitle = data.fromTitle && data.fromTitle !== fromEnv ? data.fromTitle : (fromId !== undefined ? `#${fromId}` : fromEnv);
+  const canJump = fromId !== undefined && Number.isFinite(fromId);
+
+  return (
+    <div className="border-peer/30 bg-peer/[0.04] before:bg-peer/70 relative my-2.5 overflow-hidden rounded-md border py-2 pr-3 pl-3 before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:content-['']">
+      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+        <MessagesSquareIcon className="text-peer size-3.5 shrink-0" />
+        <span className={cn("rounded px-1.5 py-px text-[10px] font-medium", badge.cls)}>
+          {badge.label}
+        </span>
+        <span className="text-muted-foreground">来自</span>
+        {canJump ? (
+          <button
+            type="button"
+            onClick={() => openConversation({ conversationId: fromId, env: fromEnv, title: data.fromTitle })}
+            className="text-foreground/90 hover:text-peer font-medium underline decoration-dotted underline-offset-2"
+            title={`跳转到会话 #${fromId} (${fromEnv})`}
+          >
+            {fromEnv} · {fromTitle} (#{fromId})
+          </button>
+        ) : (
+          <span className="text-foreground/90 font-medium">{fromEnv} · {fromTitle}</span>
+        )}
+        {data.sentAt !== undefined && (
+          <span className="text-muted-foreground/70 pg-num ml-auto text-[10px]">
+            {clockTime(data.sentAt)}
+          </span>
+        )}
+      </div>
+      {data.body && (
+        <div className="text-foreground/90 mt-1.5 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words">
+          {data.body}
+        </div>
+      )}
+    </div>
+  );
+};
+
 // ── 消息部件表 ──────────────────────────────────────────────────────────────
 
 /**
@@ -281,13 +333,15 @@ const UserText: TextMessagePartComponent = ({ text, status }) => (
 
 const USER_PARTS = { Text: UserText } as const;
 
-const SYSTEM_PARTS = { data: { by_name: { "pi-context": ContextDivider, "pi-exec": ExecMessageCard } } } as const;
+const SYSTEM_PARTS = {
+  data: { by_name: { "pi-context": ContextDivider, "pi-exec": ExecMessageCard, "pi-intercom": IntercomMessageCard } },
+} as const;
 
 const PART_COMPONENTS = {
   Text: MarkdownText,
   Reasoning: ReasoningPart,
   tools: { Fallback: ToolCallCard },
-  data: { by_name: { "pi-context": ContextDivider, "pi-exec": ExecMessageCard } },
+  data: { by_name: { "pi-context": ContextDivider, "pi-exec": ExecMessageCard, "pi-intercom": IntercomMessageCard } },
 } as const;
 
 // ── 用户消息：靠右的气泡（Codex 风格）；助手回复仍是顶格的文档流 ─────────────

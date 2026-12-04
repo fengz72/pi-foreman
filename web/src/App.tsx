@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { NewConversationDialog } from "@/components/shell/new-conversation-dialog";
 import { AddEnvDialog } from "@/components/shell/add-env-dialog";
 import { WorkspaceSettingsDialog } from "@/components/shell/workspace-settings-dialog";
+import { IntercomDialog } from "@/components/shell/intercom-dialog";
 import { HelpDialog, ResetConfirmDialog } from "@/components/shell/command-dialogs";
 import { NoticeStack } from "@/components/shell/notice-stack";
 import { EnvList } from "@/components/rail/env-list";
@@ -30,7 +31,7 @@ function Shell() {
     bootstrap, bootstrapError, conversations, activeConvId, splitConvId, backgroundConvIds,
     openConversation, closeConversation, notify,
     railOpen, setRailOpen, dockOpen, setDockOpen,
-    openNewConv,
+    openNewConv, intercomOpen, setIntercomOpen,
   } = useApp();
 
   // 窄屏首屏：先把侧栏收起来，把宽度留给会话（用户可以随时展开）
@@ -66,9 +67,14 @@ function Shell() {
     }
   }, [bootstrap, conversations, activeConvId, closeConversation, openConversation]);
 
-  // 键盘快捷键：Alt+1 文件面板，Alt+N 新建会话
+  // 键盘快捷键：Alt+1 文件面板，Alt+N 新建会话，Cmd/Ctrl+Shift+M Intercom 面板
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && (e.key === "m" || e.key === "M")) {
+        e.preventDefault();
+        setIntercomOpen(!intercomOpen);
+        return;
+      }
       if (!e.altKey || e.metaKey || e.ctrlKey) return;
       if (e.key === "n" || e.key === "N") {
         e.preventDefault();
@@ -77,7 +83,7 @@ function Shell() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [openNewConv]);
+  }, [openNewConv, intercomOpen, setIntercomOpen]);
 
   const streamIds = [...new Set([activeConvId, splitConvId, ...backgroundConvIds].filter((id): id is number => id !== null))];
   const split = splitConvId !== null && splitConvId !== activeConvId ? splitConvId : null;
@@ -140,6 +146,7 @@ function Shell() {
       <NewConversationDialog />
       <AddEnvDialog />
       <WorkspaceSettingsDialog />
+      <IntercomDialog />
       <HelpDialog />
       <ResetConfirmDialog />
       <LoginDialog />

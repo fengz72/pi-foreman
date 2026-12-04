@@ -34,8 +34,7 @@ export const CORE_PROTECTED_TOOLS = Object.freeze(new Set([
   "ask_user",
   "report_artifacts",
   "ask_teacher",
-  "list_envs",
-  "ask_peer",
+  "intercom",
   "spawn",
   "collect_spawn",
 ]));

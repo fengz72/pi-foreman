@@ -23,7 +23,8 @@
 - [ ] CI：typecheck + build + `npm test`
 
 ### P3 — 能力扩展
-- [x] agent 自主互问：`ask_peer` parked tool + 深度限制 + 循环检测；用户侧 `/name` + `@名字`（D-20）
+- [x] agent 自主跨会话通信：统一 `intercom`（`roster / ask / send(followUp|silent|steer) / inbox / cancel`）+ `/name` / `@名字` / `/send` / `/steer` / `/note` / `Cmd+Shift+M`
+- [x] 宿主机 MCP 桥接与内置 `pi-web-access`（容器/远端直接调用 `web_search` / `fetch_content`）
 - [x] 多环境对比：一条消息里 @ 多个会话即可（取代原「广播」）
 - [ ] `ssh -R` 反向隧道（真·气隙环境的 git/依赖中继）；需先验证能否穿过 WebSocket 跳板机
 

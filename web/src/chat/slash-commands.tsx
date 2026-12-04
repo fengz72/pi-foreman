@@ -17,7 +17,7 @@ import { api } from "@/api/client";
 import type { ModelInfo } from "@/api/types";
 import { tokens as fmtTokens } from "@/lib/format";
 import { useApp } from "@/state/app-store";
-import { expandMentions, mentionableSessions } from "@/chat/mentions";
+import { expandMentions, mentionableSessions, resolveMention } from "@/chat/mentions";
 
 export const THINKING_LEVELS = [
   "off", "minimal", "low", "medium", "high", "xhigh", "max",
@@ -50,7 +50,11 @@ export const COMMAND_SPECS: CommandSpec[] = [
   { name: "instructions", args: "<文本>", summary: "改本会话的系统指令", kind: "prefix" },
   { name: "exec", args: "<命令…>", summary: "直接在远端跑一条命令（!命令 进上下文 / !!命令 仅展示）", kind: "prefix" },
   { name: "skill", args: "<名称> [说明]", summary: "使用指定 Skill 处理当前任务", kind: "prefix" },
-  { name: "ask", args: "<@名字> <问题…>", summary: "让本会话向 @ 的会话提问（等价于在消息里直接写 @名字）", kind: "prefix" },
+  { name: "ask", args: "<@名字> <问题…>", summary: "让本会话通过 intercom 向 @ 的会话协同（等价于消息里直接写 @名字）", kind: "prefix" },
+  { name: "send", args: "<@名字> <消息…>", summary: "直接向另一个会话派发消息并执行（零中转，不消耗本会话 token）", kind: "prefix" },
+  { name: "steer", args: "<@名字> <纠偏…>", summary: "向正在运行的目标会话中途插话纠偏", kind: "prefix" },
+  { name: "note", args: "<@名字> <内容…>", summary: "静默写入目标会话上下文（不唤醒模型，省 token）", kind: "prefix" },
+  { name: "intercom", summary: "打开会话间通信面板（查看实时状态 / 直发消息，快捷键 Cmd/Ctrl+Shift+M）", kind: "immediate" },
   { name: "diff", summary: "打开文件面板的 git 视图", kind: "immediate" },
   { name: "usage", summary: "累计 token 摘要（按模型前三）", kind: "immediate" },
   { name: "help", summary: "显示命令列表", kind: "immediate" },
@@ -292,6 +296,51 @@ export function useSlashCommands(
               tone: res.ok ? "ok" : "bad",
               title: res.ok ? `思考级别已设为 ${level}` : "设置思考级别失败",
               detail: res.ok ? "下一次生成生效" : "服务端返回 ok=false",
+            });
+            return;
+          }
+
+          case "intercom":
+            a.openIntercom();
+            return;
+
+          case "send":
+          case "steer":
+          case "note": {
+            const delivery = name === "note" ? "silent" : name === "steer" ? "steer" : "followUp";
+            if (needArgs("<@名字> <内容…>")) return;
+            const sp = args.search(/\s/);
+            const rawToken = (sp === -1 ? args : args.slice(0, sp)).replace(/^@/, "");
+            const body = sp === -1 ? "" : args.slice(sp + 1).trim();
+            if (!body) {
+              a.notify({ tone: "warn", title: `/${name} 缺少消息内容`, detail: `用法：/${name} @名字 <内容>` });
+              return;
+            }
+            let targetTo = "";
+            if (/^#?\d+$/.test(rawToken)) {
+              targetTo = `#${rawToken.replace(/^#/, "")}`;
+            } else {
+              const resolved = resolveMention(rawToken, mentionableSessions(a.conversations, conversationId));
+              if (!resolved.ok) {
+                a.notify({ tone: "warn", title: "无法解析 @会话", detail: resolved.error });
+                return;
+              }
+              targetTo = `#${resolved.target.conversationId}`;
+            }
+            const res = await api.intercomSend({
+              fromConversationId: conversationId,
+              to: targetTo,
+              message: body,
+              delivery,
+            });
+            if (!res.ok) {
+              a.notify({ tone: "bad", title: `/${name} 发送失败`, detail: res.error });
+              return;
+            }
+            a.notify({
+              tone: "ok",
+              title: `已发送给 ${res.toEnv} #${res.toConversationId}`,
+              detail: delivery === "silent" ? "已静默写入上下文（未唤醒）" : delivery === "steer" ? "已中途纠偏" : `投递状态：${res.status}`,
             });
             return;
           }

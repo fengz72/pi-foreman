@@ -76,7 +76,7 @@ export function Composer({
       void runText(text);
       return;
     }
-    // @名字：发送前解析成宿主注释，让 agent 用 ask_peer 精确提问
+    // @名字：发送前解析成宿主注释，引导 agent 用 intercom 精确协同
     const expanded = expandMentions(text, sessions);
     if (!expanded.ok) {
       notify({ tone: "warn", title: "无法解析 @会话", detail: expanded.error });

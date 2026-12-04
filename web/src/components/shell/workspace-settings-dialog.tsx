@@ -18,6 +18,7 @@ export function WorkspaceSettingsDialog() {
   const open = !!workspaceModalTarget;
   const envName = workspaceModalTarget?.env ?? "";
   const editingWs = workspaceModalTarget?.workspace;
+  const isAdd = !editingWs;
   const isNew = !editingWs || editingWs.implicit === true;
 
   const [cwd, setCwd] = useState("");
@@ -27,6 +28,7 @@ export function WorkspaceSettingsDialog() {
   const [role, setRole] = useState<"" | RoleName>("");
   const [instructions, setInstructions] = useState("");
   const [applyToOpen, setApplyToOpen] = useState(false);
+  const [createIfMissing, setCreateIfMissing] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -36,6 +38,7 @@ export function WorkspaceSettingsDialog() {
     const ws = workspaceModalTarget.workspace;
     setError(null);
     setApplyToOpen(false);
+    setCreateIfMissing(false);
     setCwd(ws?.cwd ?? "");
     setName(ws?.name ?? "");
     setModelKey(ws?.model?.provider && ws?.model?.modelId ? `${ws.model.provider}::${ws.model.modelId}` : "");
@@ -54,7 +57,7 @@ export function WorkspaceSettingsDialog() {
     try {
       const [provider, ...rest] = modelKey.split("::");
       const modelId = rest.join("::");
-      const ws: WorkspaceConfig & { applyToOpen?: boolean } = {
+      const ws: WorkspaceConfig & { applyToOpen?: boolean; createIfMissing?: boolean } = {
         cwd: cwd.trim(),
         ...(name.trim() ? { name: name.trim() } : {}),
         ...(provider && modelId ? { model: { provider, modelId } } : {}),
@@ -66,6 +69,7 @@ export function WorkspaceSettingsDialog() {
         ...(editingWs?.disabledSkills?.length ? { disabledSkills: editingWs.disabledSkills } : {}),
         ...(instructions.trim() ? { instructions: instructions.trim() } : {}),
         applyToOpen,
+        ...(isAdd && createIfMissing ? { createIfMissing: true } : {}),
       };
       await api.saveWorkspace(envName, ws);
       reloadBootstrap();
@@ -99,7 +103,7 @@ export function WorkspaceSettingsDialog() {
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <FolderIcon className="text-brand size-4" />
-            {isNew ? `在 ${envLabel(envName)} 添加目录` : `目录设置 · ${editingWs?.name || editingWs?.cwd}`}
+            {isAdd ? `在 ${envLabel(envName)} 添加目录` : `目录设置 · ${editingWs?.name || editingWs?.cwd}`}
           </DialogTitle>
           <DialogDescription>
             配置该目录的默认角色、模型、思考强度与系统指令。Skills 在右侧 Dock 的「Skills」页里管理。
@@ -134,6 +138,17 @@ export function WorkspaceSettingsDialog() {
               />
             </div>
           </div>
+
+          {isAdd && (
+            <label className="text-muted-foreground flex cursor-pointer items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={createIfMissing}
+                onChange={(e) => setCreateIfMissing(e.target.checked)}
+              />
+              若目录在环境中不存在，自动创建（mkdir -p）
+            </label>
+          )}
 
           <div>
             <FieldLabel>默认角色</FieldLabel>
@@ -209,7 +224,7 @@ export function WorkspaceSettingsDialog() {
             <div className="flex gap-2">
               <Button type="button" variant="ghost" onClick={closeWorkspaceSettings}>取消</Button>
               <Button type="submit" variant="default" disabled={saving || !cwd.trim()}>
-                {saving ? "保存中…" : "保存目录设置"}
+                {saving ? "保存中…" : isAdd ? "添加目录" : "保存目录设置"}
               </Button>
             </div>
           </div>

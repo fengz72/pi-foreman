@@ -3,7 +3,7 @@
  *
  * 三份 session 级文档 + 一份会话级文档：
  *   1. ConvMetaDoc         (foreman.conv-meta)     —— 会话与环境、cwd、标题、归档状态映射（与创建、/cd、fork 同步）
- *   2. AsksDoc             (foreman.asks)          —— 进行中的跨环境提问 / ask_teacher / spawn 子会话账本，供 ask_peer 做防环与限深检查
+ *   2. AsksDoc             (foreman.asks)          —— 跨会话通信（intercom）/ ask_teacher / spawn 子会话账本，供防环与限深检查
  *   3. McpIdempotencyDoc   (foreman.mcp-idempotency) —— MCP foreman_run 的 requestId 幂等表（LRU）
  *   4. SessionStateDoc     (foreman.session-state)  —— 会话级引擎状态机：mode / role / worktree / plan / decision / artifacts
  */
@@ -197,8 +197,35 @@ export class DurableConvIndex {
 /** AsksDoc 的历史条数上限 */
 const MAX_ASKS_HISTORY = 250;
 
+const asksListeners = new Set();
+let asksNotifyTimer = null;
+
+export function onAsksChanged(fn) {
+  asksListeners.add(fn);
+  return () => asksListeners.delete(fn);
+}
+
+export function notifyAsksChanged() {
+  if (asksNotifyTimer !== null) {
+    clearTimeout(asksNotifyTimer);
+    asksNotifyTimer = null;
+  }
+  for (const fn of asksListeners) {
+    try { fn(); } catch { /* ignore */ }
+  }
+}
+
+function scheduleAsksChanged() {
+  if (asksListeners.size === 0 || asksNotifyTimer !== null) return;
+  asksNotifyTimer = setTimeout(() => {
+    asksNotifyTimer = null;
+    notifyAsksChanged();
+  }, 25);
+  asksNotifyTimer.unref?.();
+}
+
 /**
- * 在已打开的事务内写入 / 更新一条 ask 记录（ask_peer 与 ask_teacher 共用），并按 MAX_ASKS_HISTORY 截断历史。
+ * 在已打开的事务内写入 / 更新一条 ask 记录（intercom / ask_teacher / spawn 共用），并按 MAX_ASKS_HISTORY 截断历史。
  */
 export async function appendAskInTx(tx, record) {
   const doc = await tx.doc(AsksDoc);
@@ -212,16 +239,18 @@ export async function appendAskInTx(tx, record) {
       if (drop !== undefined) delete doc.items[drop];
     }
   }
+  scheduleAsksChanged();
   return doc.items[key];
 }
 
-/** 在已打开的事务内删除一条 ask 记录（spawn / ask_peer 登记后续失败需要回滚占位时使用），同步维护 order */
+/** 在已打开的事务内删除一条 ask 记录（spawn / intercom 登记后续失败需要回滚占位时使用），同步维护 order */
 export async function removeAskInTx(tx, askId) {
   const doc = await tx.doc(AsksDoc);
   const key = String(askId);
   delete doc.items[key];
   const at = doc.order.indexOf(key);
   if (at >= 0) doc.order.splice(at, 1);
+  scheduleAsksChanged();
 }
 
 /** 读写 AsksDoc 的助手 */
@@ -229,4 +258,5 @@ export async function upsertAskRecord(harness, ctx, record) {
   await harness.commit(async (tx) => {
     await appendAskInTx(tx, record);
   }, ctx);
+  notifyAsksChanged();
 }

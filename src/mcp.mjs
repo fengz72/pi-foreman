@@ -79,7 +79,7 @@ function progressFrom(extra) {
   };
 }
 
-/** 本轮（submissionId）相关的咨询记录：ask_peer 与 ask_teacher 都按 submissionId 归属到发起它的那轮输入 */
+/** 本轮（submissionId）相关的咨询记录：intercom 与 ask_teacher 都按 submissionId 归属到发起它的那轮输入 */
 async function consultationsFor(deps, convId, subId) {
   try {
     const snap = await deps.harness.snapshot(AsksDoc, CONTEXT);
@@ -91,6 +91,7 @@ async function consultationsFor(deps, convId, subId) {
         return {
           id: dto.id,
           kind: dto.kind,
+          ...(dto.deliveryMode ? { deliveryMode: dto.deliveryMode } : {}),
           ...(dto.who ? { who: dto.who } : {}),
           ...(dto.toEnv ? { toEnv: dto.toEnv } : {}),
           ...(dto.toConversationId !== undefined ? { toConversationId: dto.toConversationId } : {}),

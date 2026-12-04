@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import {
-  ArchiveIcon, ArchiveRestoreIcon, ChevronRightIcon, Columns2Icon, FolderIcon, MoreHorizontalIcon, PencilIcon, PlusIcon,
+  ArchiveIcon, ArchiveRestoreIcon, ChevronRightIcon, Columns2Icon, FolderIcon, FolderPlusIcon, MoreHorizontalIcon, PencilIcon, PlusIcon,
   Settings2Icon, Trash2Icon, UploadCloudIcon,
 } from "lucide-react";
 import { api } from "@/api/client";
@@ -520,6 +520,16 @@ export function EnvList() {
                   </span>
                 </button>
 
+                <button
+                  type="button"
+                  onClick={() => { setExpanded((e) => ({ ...e, [row.name]: true })); openWorkspaceSettings(row.name); }}
+                  className="text-muted-foreground hover:bg-surface-3 hover:text-foreground flex size-5 shrink-0 items-center justify-center rounded transition-colors lg:opacity-0 lg:group-hover/env:opacity-100"
+                  title="添加目录"
+                  aria-label="添加目录"
+                >
+                  <FolderPlusIcon className="size-3.5" />
+                </button>
+
                 <Popover open={menuEnv === row.name} onOpenChange={(o) => setMenuEnv(o ? row.name : null)}>
                   <PopoverTrigger
                     className="text-muted-foreground hover:bg-surface-3 hover:text-foreground flex size-5 shrink-0 items-center justify-center rounded transition-colors lg:opacity-0 lg:group-hover/env:opacity-100"
@@ -529,6 +539,14 @@ export function EnvList() {
                     <MoreHorizontalIcon className="size-4" />
                   </PopoverTrigger>
                   <PopoverContent align="end" className="w-40 p-1 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => { setMenuEnv(null); setExpanded((e) => ({ ...e, [row.name]: true })); openWorkspaceSettings(row.name); }}
+                      className="hover:bg-surface-2 flex w-full items-center gap-2 rounded px-2 py-1.5 text-left"
+                    >
+                      <FolderPlusIcon className="size-3.5" />
+                      添加目录
+                    </button>
                     <button
                       type="button"
                       onClick={() => { setMenuEnv(null); openAddEnv({ edit: row }); }}
@@ -693,7 +711,7 @@ export function EnvList() {
                                   className="text-muted-foreground min-w-0 flex-1 truncate text-left text-[12px] hover:text-foreground"
                                   title={`${ws.cwd} · 点击在文件面板打开${ws.model ? `\n模型: ${ws.model.provider}/${ws.model.modelId}` : ""}`}
                                 >
-                                  {multi ? wsLabel : row.cwd ?? wsLabel}
+                                  {multi || !ws.implicit ? wsLabel : row.cwd ?? wsLabel}
                                 </button>
                                 {multi && ws.model?.modelId && (
                                   <span className="bg-surface-3 text-muted-foreground max-w-20 shrink-0 truncate rounded px-1 py-px font-mono text-[9.5px]" title={`${ws.model.provider}/${ws.model.modelId}`}>
@@ -730,16 +748,14 @@ export function EnvList() {
                           </div>
                         )}
 
-                        {(multi || !row.cwd) && (
-                          <button
-                            type="button"
-                            onClick={() => openWorkspaceSettings(row.name)}
-                            className="text-muted-foreground/70 hover:text-foreground flex h-7 w-full items-center gap-1 rounded-md pr-2 pl-7 text-left text-[12px] opacity-0 transition-opacity group-hover/env:opacity-100"
-                          >
-                            <PlusIcon className="size-3.5" />
-                            添加目录…
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => openWorkspaceSettings(row.name)}
+                          className="text-muted-foreground/70 hover:bg-surface-2/60 hover:text-foreground flex h-7 w-full items-center gap-1 rounded-md pr-2 pl-7 text-left text-[12px] transition-colors"
+                        >
+                          <PlusIcon className="size-3.5" />
+                          添加目录…
+                        </button>
                       </>
                     );
                   })()}

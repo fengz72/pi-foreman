@@ -14,7 +14,7 @@ import {
   discoverExtensionEntries,
   loadInstalledPiExtensions,
 } from "../src/providers.mjs";
-import { computeChainDepth, wouldCycle } from "../src/tasks/peer-tools.mjs";
+import { computeChainDepth, resolvePeerTarget, wouldCycle } from "../src/intercom.mjs";
 
 const tmpRoot = realpathSync(mkdtempSync(join(tmpdir(), "pi-foreman-unit-")));
 
@@ -203,6 +203,35 @@ try {
   const expandedTitlePunct = expandMentions("@why? 看看", sessions);
   assert.equal(expandedTitlePunct.ok, true);
   assert.equal(expandedTitlePunct.targets[0].conversationId, 16);
+
+  // ── 7. resolvePeerTarget 统一寻址解析（#id / title / env/title / env）─────────
+  const fakeCfg = {
+    environments: {
+      local: { host: "local", runtime: "host", cwd: "/work/app" },
+      staging: { host: "local", runtime: "host", cwd: "/srv/api" },
+      empty_remote: { host: "local", runtime: "host", cwd: "/srv/empty" },
+    },
+  };
+  const fakeIndex = {
+    all: () => [
+      { conversationId: 10, env: "local", title: "notebook", cwd: "/work/app", createdAt: 100 },
+      { conversationId: 11, env: "local", title: "dev", cwd: "/work/frontend", createdAt: 101 },
+      { conversationId: 12, env: "staging", title: "dev", cwd: "/srv/api", createdAt: 102 },
+    ],
+    forEnv: (e) => fakeIndex.all().filter((c) => c.env === e),
+    get: (id) => fakeIndex.all().find((c) => c.conversationId === id),
+  };
+  assert.equal(resolvePeerTarget({ to: "#10", fromConversationId: 11, fromEnv: "local", cfg: fakeCfg, index: fakeIndex }).conversationId, 10);
+  assert.equal(resolvePeerTarget({ to: "notebook", fromConversationId: 11, fromEnv: "local", cfg: fakeCfg, index: fakeIndex }).conversationId, 10);
+  assert.equal(resolvePeerTarget({ to: "staging/dev", fromConversationId: 11, fromEnv: "local", cfg: fakeCfg, index: fakeIndex }).conversationId, 12);
+  const dupTitle = resolvePeerTarget({ to: "dev", fromConversationId: 10, fromEnv: "local", cfg: fakeCfg, index: fakeIndex });
+  assert.equal(dupTitle.ok, false);
+  assert.equal(dupTitle.candidates.length, 2);
+  const crossEmpty = resolvePeerTarget({ to: "empty_remote", fromConversationId: 10, fromEnv: "local", cfg: fakeCfg, index: fakeIndex });
+  assert.equal(crossEmpty.ok, true);
+  assert.equal(crossEmpty.needsCreate, true);
+  const selfIdTarget = resolvePeerTarget({ to: "#10", fromConversationId: 10, fromEnv: "local", cfg: fakeCfg, index: fakeIndex });
+  assert.equal(selfIdTarget.ok, false);
 
   console.log("unit-regressions.mjs passed");
 } finally {

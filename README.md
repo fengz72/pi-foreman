@@ -134,22 +134,25 @@ cd web && npm install && npm run dev   # http://127.0.0.1:5173，/api 代理到 
 `/usage` 按需拉一次累计 token，弹按模型的摘要（平时不轮询）。
 消息区左侧有一条**问答轴**：一轮问答一个灰点（当前轮深灰、最新一轮纯黑），悬停预览问题与回答开头，点击滚到那一轮。
 
-聊天框支持 `/` 命令：`/compact /abort /model /thinking /name /ask /exec /fork /reset /cd /instructions /usage /diff /help`。
+聊天框支持 `/` 命令：`/compact /abort /model /thinking /name /ask /send /steer /note /intercom /exec /fork /reset /cd /instructions /usage /diff /help`（`Cmd/Ctrl+Shift+M` 随时唤出 Intercom 会话间通信面板）。
 
-### 跨环境协作：`/name` + `@名字`
+### 跨会话协作（`intercom`）：`/name` + `@名字` / `/send` / `Cmd+Shift+M`
 
-没有按钮、弹窗和面板，整条链路只有文本：
+支持跨本机/SSH/Docker 会话协同（同环境多会话也可互通）：
 
+```text
+/name notebook                           ← 给目标会话起名（#id 也可直接寻址）
+@notebook 把上面两篇论文对比整理写进文档   ← 让当前 agent 按意图调 intercom(ask / send / silent / steer)
+/send @notebook 把 README 里的旧链接修掉  ← 零中转直接派发执行（不消耗本会话 token）
+/note @notebook 实验改用 910B 目录        ← 静默写入对方上下文（不唤醒、零额外 token）
+/steer @va 先只测 2MB 页 unmap 延迟       ← 给运行中的会话中途插话纠偏
 ```
-/name db                                  ← 给当前会话起名（title 就是句柄）
-@db 容器里 redis 的 maxmemory 是多少？     ← 在 A 的输入框直接发；/ask @db … 等价
-```
 
-输入 `@` 会弹出可 @ 的会话列表（↑↓ 选、Enter 插入；重名自动插 `@环境/名字`）。
-发送前宿主把 `@db` 解析成那个会话（`/name` 过的会话才能被 @），
-在消息末尾追加一行注释让 agent 调 `ask_peer(targetConversationId=…)` 精确提问。
-A 的工具调用 park 住等 B 的会话回答，答案作为 tool result 回到 A 的上下文 —— 不需要「采纳」。
-`maxDepth(2)` + 环路检测防止 A→B→A 死锁；一条消息里 @ 多个会话就是多环境对比。
+输入 `@` 会弹出可 `@` 会话列表（重名自动插 `@环境/名字`）。发送前宿主解析成精确会话 ID 引导 agent 调用 `intercom`（阻塞问答 `ask`、异步派发 `send(followUp)`、静默上下文 `silent`、运行中纠偏 `steer`、排队撤回 `cancel`、实时在线花名册 `roster`）。`maxDepth(2)` + 环路检测防止 `A→B→A` 死锁；一条消息里 `@` 多个会话就是多环境对比。
+
+### 宿主机 MCP 桥接与内置联网工具（`mcp`）
+
+所有会话（含远端无外网容器）默认通过宿主机进程继承 `proxy` 配置与本地 CA，自带 `pi-web-access` 提供的 `web_search`、`fetch_content`、`get_search_content`、`source_check`，也可在 `config.json` 的 `mcp.servers` 中挂载额外宿主机 stdio / Streamable HTTP MCP 工具（核心工具名碰撞时自动加 `<server>__` 前缀）。
 
 ## 文档索引
 
@@ -165,7 +168,7 @@ A 的工具调用 park 住等 B 的会话回答，答案作为 tool result 回�
 ## 测试
 
 ```bash
-npm test          # env-config（环境写入口）+ v2-e2e（HTTP/WS/ask_peer/自动起名，faux 模型，纯本地）
+npm test          # 8 套端到端与单测（unit-regressions / env-config / v2-e2e / mcp-p0..p2 / host-mcp / intercom，faux 模型，纯本地）
 npm run typecheck # web
 ```
 

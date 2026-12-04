@@ -497,7 +497,7 @@ async function cmdAsk(args) {
 
   const { openFleet, createEnvConversation } = await import("./harness.mjs");
   const { buildModels, refreshAllModels, resolveDefaultModel } = await import("./providers.mjs");
-  const { askPeer } = await import("./tasks/ask-peer.mjs");
+  const { askPeerSync } = await import("./intercom.mjs");
 
   const { models } = await buildModels(cfg);
   await refreshAllModels(models, { allowNetwork: true });
@@ -523,9 +523,11 @@ async function cmdAsk(args) {
     const convTo = await convOf(toEnv, fromEnv === toEnv ? Number(convFrom.id) : undefined);
     console.log(`\x1b[1m${fromEnv}\x1b[0m(#${convFrom.id}) ──问──> \x1b[1m${toEnv}\x1b[0m(#${convTo.id})`);
 
-    const res = await askPeer({ harness, index, cfg, models, ctx: CONTEXT }, {
-      fromEnv, toEnv, fromConversationId: Number(convFrom.id), toConversationId: Number(convTo.id),
-      question, timeoutMs: timeoutSec * 1000,
+    const res = await askPeerSync({ harness, index, cfg, models, ctx: CONTEXT }, {
+      fromConversationId: Number(convFrom.id),
+      to: `#${convTo.id}`,
+      message: question,
+      timeoutMs: timeoutSec * 1000,
     });
 
     if (!res.ok) { console.error(`\n\x1b[31m❌ ${res.error}\x1b[0m`); failures++; return; }

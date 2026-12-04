@@ -15,6 +15,8 @@ const KIND_MAP = {
   "pi.reset": "reset",
   "pi.compaction": "compaction",
   "foreman.exec": "exec",
+  "foreman.intercom": "intercom",
+  "foreman.intercom.note": "intercom",
 };
 
 export function entryKind(rawKind) {
@@ -101,6 +103,13 @@ export function projectEntry(entry) {
     view.at = typeof entry.data?.at === "number" ? entry.data.at : messageTime(first);
     view.data = entry.data;
     view.text = contentText(first?.content);
+    return view;
+  }
+
+  if (kind === "intercom") {
+    view.at = typeof entry.data?.sentAt === "number" ? entry.data.sentAt : messageTime(first);
+    view.data = entry.data;
+    view.text = typeof entry.data?.body === "string" ? entry.data.body : contentText(first?.content);
     return view;
   }
 
@@ -277,7 +286,7 @@ function emptyTotals() {
   return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0, totalTokens: 0, cost: 0 };
 }
 
-export const ASK_PEER_TASK_KIND = "foreman.ask-peer";
+export const ASK_PEER_TASK_KIND = "foreman.intercom-ask";
 
 export function projectTaskGraph(graph) {
   const tasks = graph?.tasks;
@@ -317,7 +326,7 @@ export function projectTaskNode(node) {
 }
 
 export function taskLabel(node) {
-  const base = node.kind === ASK_PEER_TASK_KIND ? "跨环境提问" : node.kind.replace(/^pi\./, "");
+  const base = node.kind === ASK_PEER_TASK_KIND ? "会话间通信" : node.kind.replace(/^pi\./, "");
   switch (node.status) {
     case "waiting": return `${base} · 等待 ${node.waitingOn?.length ?? 0} 个子任务(${node.joinPolicy})`;
     case "sleeping":
@@ -447,7 +456,7 @@ export function describeUpstreamError(error) {
 }
 
 /**
- * AsksDoc 记录（ask_peer / ask_teacher / spawn）→ 对外 DTO。AsksDoc 是 foreman 自己的文档，这里只做字段归一化与截断。
+ * AsksDoc 记录（intercom / ask_teacher / spawn）→ 对外 DTO。AsksDoc 是 foreman 自己的文档，这里只做字段归一化与截断。
  */
 export function projectAskRecord(a, { answerLimit = 2000 } = {}) {
   if (!a || typeof a !== "object") return undefined;
@@ -456,6 +465,7 @@ export function projectAskRecord(a, { answerLimit = 2000 } = {}) {
     kind: a.kind ?? "ask",
     source: a.source ?? "agent-tool",
     status: a.status ?? "waiting",
+    ...(a.deliveryMode ? { deliveryMode: a.deliveryMode } : {}),
     ...(a.who ? { who: a.who } : {}),
     ...(a.role ? { role: a.role } : {}),
     ...(a.fromEnv ? { fromEnv: a.fromEnv } : {}),
@@ -463,6 +473,7 @@ export function projectAskRecord(a, { answerLimit = 2000 } = {}) {
     ...(a.fromConversationId !== undefined ? { fromConversationId: Number(a.fromConversationId) } : {}),
     ...(a.toConversationId !== undefined ? { toConversationId: Number(a.toConversationId) } : {}),
     ...(a.submissionId !== undefined && a.submissionId !== null ? { submissionId: Number(a.submissionId) } : {}),
+    ...(a.targetSubmissionId !== undefined && a.targetSubmissionId !== null ? { targetSubmissionId: Number(a.targetSubmissionId) } : {}),
     ...(a.childSubmissionId !== undefined ? { childSubmissionId: Number(a.childSubmissionId) } : {}),
     ...(a.worktreePath ? { worktreePath: a.worktreePath } : {}),
     question: a.question ?? null,

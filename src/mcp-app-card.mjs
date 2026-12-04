@@ -144,7 +144,7 @@ export function renderConversationCardHtml() {
     list.forEach(function (c) {
       if (!c || typeof c !== "object") return;
       var li = add(ul, "li", "item");
-      var who = c.kind === "teacher" ? ("ask_teacher:" + (c.who || "advisor")) : "ask_peer";
+      var who = c.kind === "teacher" ? ("ask_teacher:" + (c.who || "advisor")) : (c.kind === "intercom" ? ("intercom:" + (c.deliveryMode || "ask")) : c.kind);
       var target = c.toEnv ? " → " + c.toEnv : "";
       add(li, "span", "mono", who + target + " [" + (c.status || "?") + "] ");
       add(li, "span", null, clip(c.question, 300));

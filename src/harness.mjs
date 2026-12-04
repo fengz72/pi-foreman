@@ -8,8 +8,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { paths } from "./config.mjs";
 import { DurableConvIndex, SessionStateDoc } from "./docs.mjs";
 import { createHostMcpManager } from "./mcp-clients.mjs";
-import { PeerExtension } from "./tasks/ask-peer.mjs";
-import { createPeerToolsExtension } from "./tasks/peer-tools.mjs";
+import { createIntercomExtension } from "./intercom.mjs";
 import { createSpawnToolsExtension } from "./tasks/spawn-tools.mjs";
 import { createModeToolsExtension, applyModeToolsInTx } from "./tasks/mode-tools.mjs";
 import { createTeacherToolsExtension } from "./tasks/teacher-tools.mjs";
@@ -20,7 +19,7 @@ export const CONTEXT = BACKGROUND_CONTEXT;
 export function createFleetRegistry({ cfg, envs, getHarness, getIndex, getModels } = {}) {
   const registry = createRegistry();
   registry.install(CodingTools);
-  registry.install(PeerExtension);
+  registry.install(createIntercomExtension({ cfg: cfg ?? {}, getHarness, getIndex, getModels }));
   if (cfg && getIndex) {
     registry.install(createWorkspaceExtension({ cfg, getIndex }));
     // 模式状态机（foreman-mode section + submit_plan / ask_user / report_artifacts）
@@ -29,7 +28,6 @@ export function createFleetRegistry({ cfg, envs, getHarness, getIndex, getModels
     registry.install(createTeacherToolsExtension({ cfg, getIndex }));
   }
   if (cfg && getHarness && getIndex) {
-    registry.install(createPeerToolsExtension({ cfg, getHarness, getIndex, getModels }));
     // spawn / collect_spawn：并行子会话派发（需要 envs 分配独占 worktree）
     registry.install(createSpawnToolsExtension({ cfg, envs, getHarness, getIndex, getModels }));
   }

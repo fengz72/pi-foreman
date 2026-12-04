@@ -2,9 +2,8 @@
  * @名字 → 会话。
  *
  * 用户在输入框里写 `@db 看一下 redis 配置`，宿主在发送前把 `@db` 解析成
- * 用 /name 命名过的会话，并在消息末尾追加一段注释，让 agent 用
- * ask_peer（targetConversationId）精确向那个会话提问。答案作为 tool result
- * 回到当前会话 —— 不需要"采纳"、消息流或任何按钮。
+ * 用 /name 命名过的会话，并在消息末尾追加一段注释，引导 agent 用
+ * `intercom`（to 传 "#id"）按用户意图选择 ask / send(followUp/silent/steer)。
  *
  * 寻址规则：
  *   - 只有 /name 显式命名过（title 不是默认的 env / env:cwd）、未归档、不是自己的会话才能被 @；
@@ -135,6 +134,6 @@ export function expandMentions(text: string, sessions: MentionTarget[]): Mention
     targets.push(r.target);
     lines.push(`[@${r.target.title} = 环境 "${r.target.env}" 的会话 #${r.target.conversationId}]`);
   }
-  lines.push("[以上 @名字 是另一个会话（可以和当前会话同环境）。请调用 ask_peer 工具（传 targetConversationId）向其提问，并把回答直接告诉我。]");
+  lines.push("[以上 @名字 是另一个会话。请调用 intercom 工具（to 传 \"#<id>\"）：需要立即拿答复继续用 action=\"ask\"；仅派发后续任务或同步信息不用等待用 action=\"send\"（delivery=\"followUp\"）；仅写入参考上下文不唤醒用 delivery=\"silent\"；给正在运行的会话中途纠偏用 delivery=\"steer\"。]");
   return { ok: true, text: `${text}\n\n──\n${lines.join("\n")}`, targets };
 }

@@ -551,7 +551,7 @@ export function AddEnvDialog() {
                 )}
                 <div>
                   <FieldLabel className="mb-1">环境说明</FieldLabel>
-                  <TextInput value={description} onChange={(e) => setDescription(e.target.value)} placeholder="供 ask_peer 参考" />
+                  <TextInput value={description} onChange={(e) => setDescription(e.target.value)} placeholder="供 intercom 参考" />
                 </div>
                 <div>
                   <FieldLabel className="mb-1">共享目录组</FieldLabel>

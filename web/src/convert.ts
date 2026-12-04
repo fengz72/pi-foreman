@@ -9,7 +9,7 @@
  * 这个文件是前端唯一需要理解 pi-durable 语义的地方（服务端已经投影过一层了）。
  */
 import type { ThreadMessageLike } from "@assistant-ui/react";
-import type { EntryView, ExecEntryData, RunView, ToolResultView, ToolSlotView } from "./api/types";
+import type { EntryView, ExecEntryData, IntercomEntryData, RunView, ToolResultView, ToolSlotView } from "./api/types";
 
 /**
  * ThreadMessageLikePart 上游没有导出，只能从 content 的类型里反推。
@@ -144,6 +144,20 @@ export function toThreadMessages(
           id: `e${entry.id}`,
           role: "system",
           content: [{ type: "data-pi-exec", data: entry.data as ExecEntryData } as Part],
+          ...(entry.at ? { createdAt: new Date(entry.at) } : {}),
+        });
+        break;
+      }
+
+      case "intercom": {
+        const raw = (entry.data && typeof entry.data === "object" ? entry.data : {}) as Partial<IntercomEntryData>;
+        out.push({
+          id: `e${entry.id}`,
+          role: "system",
+          content: [{
+            type: "data-pi-intercom",
+            data: { ...raw, mode: raw.mode ?? "followUp", body: raw.body ?? entry.text ?? "" } as IntercomEntryData,
+          } as Part],
           ...(entry.at ? { createdAt: new Date(entry.at) } : {}),
         });
         break;

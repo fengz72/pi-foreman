@@ -4,7 +4,22 @@
 
 // ── 会话条目 ────────────────────────────────────────────────────────────────
 
-export type EntryKind = "user" | "assistant" | "toolResult" | "system" | "reset" | "compaction" | "exec" | "other";
+export type EntryKind = "user" | "assistant" | "toolResult" | "system" | "reset" | "compaction" | "exec" | "intercom" | "other";
+
+export type IntercomMode = "ask" | "followUp" | "steer" | "silent";
+
+export interface IntercomEntryData {
+  messageId?: string;
+  mode: IntercomMode;
+  fromConversationId?: number;
+  fromEnv?: string;
+  fromTitle?: string;
+  toConversationId?: number;
+  toEnv?: string;
+  toTitle?: string;
+  body?: string;
+  sentAt?: number;
+}
 
 export interface ToolCallView {
   id: string;
@@ -458,14 +473,15 @@ export interface ConversationMeta {
   worktreePath?: string | null;
 }
 
-/** AsksDoc 账本记录（ask_peer / ask_teacher），按会话时间线展示 */
-export type AskStatus = "waiting" | "answered" | "failed";
+/** AsksDoc 账本记录（intercom / ask_teacher / spawn），按会话时间线展示 */
+export type AskStatus = "queued" | "waiting" | "delivered" | "answered" | "cancelled" | "failed";
 
 export interface AskRecordDto {
   id: string;
   kind: string;
   source: string;
   status: AskStatus | string;
+  deliveryMode?: string;
   who?: string;
   /** spawn：子会话的角色预设 */
   role?: RoleName;
@@ -474,6 +490,7 @@ export interface AskRecordDto {
   fromConversationId?: number;
   toConversationId?: number;
   submissionId?: number;
+  targetSubmissionId?: number;
   /** spawn：子会话里被等待的那次提交 */
   childSubmissionId?: number;
   /** spawn：子会话独占的 git worktree */
@@ -484,6 +501,52 @@ export interface AskRecordDto {
   elapsedMs?: number | null;
   createdAt?: number | null;
   updatedAt?: number | null;
+}
+
+export interface IntercomSessionView {
+  conversationId: number;
+  title: string;
+  named: boolean;
+  env: string;
+  cwd: string | null;
+  role: RoleName | null;
+  mode: string;
+  isSelf: boolean;
+  state: string;
+  turns: number;
+  queuedCount: number;
+  liveSummary: string;
+  pendingInboundAsks: number;
+  pendingOutgoingAsks: number;
+}
+
+export interface IntercomRosterResponse {
+  ok: boolean;
+  environments: {
+    name: string;
+    host: string;
+    hostType: "local" | "ssh";
+    runtime: "host" | "docker";
+    container: string | null;
+    cwd: string | null;
+    description: string | null;
+    readOnly: boolean;
+    sessionCount: number;
+  }[];
+  sessions: IntercomSessionView[];
+}
+
+export interface IntercomSendResponse {
+  ok: boolean;
+  messageId?: string;
+  targetSubmissionId?: number;
+  delivery?: "followUp" | "steer" | "silent";
+  status?: "queued" | "delivered";
+  toConversationId?: number;
+  toEnv?: string;
+  toTitle?: string;
+  code?: string;
+  error?: string;
 }
 
 export interface ConversationAsksResponse {

@@ -33,7 +33,7 @@
 - `pi-env` 提供：musl 静态 daemon 自动部署 + SHA-256 校验、host-key pinning、懒连接重试、`listFiles`、`watch`（daemon 侧 inotify）、`openTerminal`/`openProcess`
 
 **后果**：绑定 Experimental 的 pi-durable（见 maintenance）；GUI 生态较小（所有成熟 pi GUI 都在 Stack A）。
-> 补充：后续为了复用 Pi 官方 `DefaultPackageManager` 扩展发现与 `pi-ai-extension-view` alias，额外引入了 `@earendil-works/pi-coding-agent` 依赖，但会话与任务运行时仍完全留在 `pi-durable`（未切到 Stack A）。
+> 补充（历史）：曾短期为复用 `DefaultPackageManager` 引入 `@earendil-works/pi-coding-agent`；**现已彻底移除 `pi-coding-agent` 依赖**，改为直接内置绑定 `pi-cannbot` 与 `pi-web-access`（经 `pi-web-access-mcp` stdio MCP 桥接）。
 
 ---
 
@@ -271,6 +271,10 @@ pi-durable **没有任何 proxy 选项**，pi-ai 请求不传 `fetch` 时走 `gl
 **顺带修的**：`POST .../trust` 与 `.../deploy` 原来**没有任何服务端上限**，ssh 一旦卡在 DNS/跳板机上 HTTP 请求就永不返回，
 前端表现为「新增环境一直转圈、跳过也点不了」。现在：服务端 `withTimeout`（45s / 180s，测试可注入）、
 客户端 `AbortSignal.timeout`（60s / 200s）、向导的「跳过」永远可点、忙态带秒数。见 I-21。
+
+---
+
+> 演进：原 `ask_peer` + `list_envs` 现已统一演进为 `src/intercom.mjs` 的单一 **`intercom`** 工具（`roster / ask / send(followUp|steer|silent) / inbox / cancel`），消息以 `foreman.intercom` / `foreman.intercom.note` 专属条目落库，并补充了 `/send` / `/steer` / `/note` / `Cmd+Shift+M` 面板与 `asks:<id>` WS 实时推送。
 
 ---
 
