@@ -1,6 +1,6 @@
 {
   "name": "pi-foreman",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "license": "MIT",
   "type": "module",
   "description": "Local controller for pi-durable agents working across remote SSH environments",
